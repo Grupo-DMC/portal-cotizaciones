@@ -1,0 +1,62 @@
+/*
+ * Ajustes a la hoja del prototipo para Comercial (Clientes, Sucursales, lista de precios).
+ * prototipo.css es copia exacta del <style> de la demo y no se toca: lo que la demo hace mal o no puede
+ * hacer fuera de su HTML estático va aquí, una regla por motivo. Se carga después de app.css (ver globals.css).
+ */
+
+/*
+ * FALLO DE LA DEMO (medido a 390 px): `.cards{overflow:visible!important}` (prototipo.css) también cae en `.pl-wrap`,
+ * que debe desplazarse por dentro (`overflow:auto;flex:1;min-height:120px`). Con las tarjetas la caja medía 442 px con
+ * 1644 px de contenido y, como `.dlg` es `overflow:hidden`, solo se veían las primeras tarjetas y el resto quedaba
+ * inalcanzable. Se mantiene el desplazamiento propio de `.pl-wrap`; el aspecto no cambia. (0,2,0) gana a `.cards` (0,1,0),
+ * ambas con `!important` y en la misma capa.
+ */
+.pl-wrap.cards { overflow: auto !important; }
+
+/*
+ * FALLO DE LA DEMO (medido a 390x844 y 390x600, igual en la demo): `.pl-form` es hijo directo de `.dlg`, así que le llega
+ * `.dlg > form{display:flex;flex-direction:column;min-height:0;flex:1}` (hecho para el formulario de las otras ventanas). Dentro
+ * del `.dlg` flex y de alto limitado, el formulario "Agregar producto" se encoge (99 px con 258 de contenido), sus campos y
+ * botones se desbordan por encima de la lista de precios y quedan tapados (un toque cae sobre la tabla). `flex:none` lo deja
+ * con su alto natural; el excedente lo absorbe `.pl-wrap` (flex:1, min-height:120px). (1,2,1) gana a `.dlg > form` (1,1,1).
+ * Solo en celular (<= 560 px, donde la hoja pasa los campos a 2 filas y el formulario es alto): a 1440x900 la demo también
+ * lo encoge 7,6 px (150 -> 142,4) y la app debe seguir igual que ella.
+ */
+@media (max-width: 560px) {
+  :is(#p-cli,.cli-scope) .dlg > form.pl-form { flex: none; }
+}
+
+/*
+ * FALLO DE LA DEMO (misma causa, pantalla baja): con el formulario abierto, cabecera + barra + formulario + `.pl-wrap` (mínimo
+ * 120 px) + pie pueden superar el alto del `.dlg` (`overflow:hidden`), y el pie o los botones quedan cortados sin forma de
+ * llegar a ellos. Mientras el formulario está abierto, el diálogo se desplaza por sí mismo (con espacio de sobra no hay barra).
+ * Mismo ámbito que la regla anterior (celular). (1,3,0) gana a `:is(#p-cli,.cli-scope) .dlg` (1,1,0).
+ */
+@media (max-width: 560px) {
+  #cli-pdlg:has(> .pl-form:not([hidden])) { overflow: auto; }
+}
+
+/*
+ * La lista desplegada de los combos de Comercial que van fuera de un diálogo (filtro de lista del Maestro) sigue siendo un
+ * popover (capa superior, para no recortarse), pero con el z-index y la alineación de texto de la demo
+ * (`.combo-list{z-index:30}`, `text-align` heredado = start) en lugar de los de app.css (35 y left). Solo dentro de los
+ * ámbitos de Comercial: Bodega y Documentos no cambian. (1,2,0) gana a `.combo-list[popover]` (0,2,0).
+ */
+:is(#p-cli,.cli-scope,#p-suc,.suc-scope) .combo-list[popover] { z-index: 30; text-align: start; }
+
+/*
+ * FALLO DE LA DEMO (medido en la ventana "Lista de precios"): la barra "Filtrar + Agregar producto" se mueve y cambia de
+ * tamaño según el estado, por tres causas distintas.
+ *  1) El `<dialog>` es modal y va centrado en vertical con alto automático: al filtrar (menos filas, sin resultados, otra
+ *     página) o al abrir "Agregar producto" cambia su alto, se vuelve a centrar y toda la barra sube o baja (con 4 filas la barra
+ *     estaba 134 px más abajo que con 10). Alto FIJO (el mismo tope de 868 px que ya alcanzaba la demo con el formulario abierto,
+ *     o el alto de la pantalla menos 32 px): `.pl-wrap` (flex:1) absorbe lo que sobre o falte y se desplaza por dentro.
+ *  2) La demo OCULTA el botón (`hidden` = display:none) con el formulario abierto, y el campo (flex:1) se ensanchaba hasta ocupar
+ *     toda la fila. Ahora el botón conserva su lugar y solo se vuelve invisible (`visibility:hidden`: no recibe clic ni foco).
+ *  3) El botón era `.btn.sm` (36 px) pegado al borde inferior de un campo de 44 px: quedaba 4 px descentrado y, si el texto no cabía,
+ *     `flex-shrink` lo achicaba. Ahora mide 44 px como el campo (mismos bordes arriba, abajo y centro), no se encoge ni parte el
+ *     texto; en celular (<= 560 px) la hoja ya lo baja bajo el campo a todo el ancho.
+ */
+#cli-pdlg { height: min(868px, calc(100vh - 32px)); }
+:is(#p-cli,.cli-scope) .pl-bar .btn { flex: none; white-space: nowrap; }
+:is(#p-cli,.cli-scope) .pl-bar .btn[data-oculto] { visibility: hidden; }

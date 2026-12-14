@@ -1,0 +1,293 @@
+/*
+ * Lo propio de la app que el prototipo no trae. Va DESPUÉS de prototipo.css y en la misma capa
+ * (`components`, ver globals.css), así que a igual especificidad gana lo de aquí: no repetir
+ * selectores del prototipo con otros valores.
+ *   1. Tokens de apoyo
+ *   2. Extensiones permanentes (primitivos compartidos y accesibilidad)
+ *   3. Transitorio: pantallas aún no rehechas. Borrar cada bloque al rehacer su vista.
+ */
+
+/* ===== 1. Tokens de apoyo (los principales están en prototipo.css) ===== */
+:root {
+  /* Colores que el prototipo escribe literales. */
+  --red-hover: #8f1d17;
+  --hover: #fcfafd;
+  --neutral-soft: #efecf1;
+
+  --radius-control: 10px;
+  --radius-panel: 16px;
+  --radius-dialog: 18px;
+  --h-control: 44px;
+  --ring: 0 0 0 3px rgba(124, 45, 146, 0.18);
+  --shadow-pop: 0 12px 32px rgba(42, 10, 54, 0.12);
+  --shadow-dialog: 0 24px 64px rgba(42, 10, 54, 0.35);
+
+  /* Alias que usan estilos en línea de las pantallas anteriores. */
+  --color-bg: var(--canvas);
+  --color-ink-soft: var(--muted);
+  --color-line: var(--line);
+  --color-accent-ink: var(--purple);
+}
+
+/* ===== 2. Extensiones permanentes ===== */
+
+/* ---------- Accesibilidad ---------- */
+/* left: 0 evita que un rótulo oculto dentro de una tabla con scroll ensanche la página en celular. */
+.sr-only { position: absolute; left: 0; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); border: 0; white-space: nowrap; }
+.skip-link { position: absolute; left: 12px; top: -60px; z-index: 40; padding: 10px 14px; border-radius: 10px; background: var(--purple); color: #fff; font-weight: 600; }
+.skip-link:hover { color: #fff; }
+.skip-link:focus { top: 12px; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}
+
+/* ---------- Estructura ---------- */
+.wrap > * { min-width: 0; }
+/* El formulario de "Salir" no genera caja: el botón queda como hijo directo de `.user`, igual que en el prototipo. */
+.user > form { display: contents; }
+/* Celular: decisión de la vista 1, "Salir" va dentro del menú hamburguesa (`li.menu-cuenta` de `ul.menu`). */
+.menu-cuenta { display: none; }
+@media (max-width: 900px) {
+  .menu-cuenta { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 6px; padding: 10px 14px 2px; border-top: 1px solid var(--line-soft); }
+  .menu-cuenta .user-meta { display: grid; min-width: 0; }
+  .menu-cuenta .btn-logout { display: inline-flex; margin-left: 0; }
+}
+/* Pantalla baja (celular apaisado): la barra es fija, así que el menú abierto tiene que poder desplazarse. */
+@media (max-width: 900px) and (max-height: 560px) {
+  .menu.open { max-height: calc(100dvh - 76px); overflow-y: auto; overscroll-behavior: contain; }
+  .menu.open :focus-visible { outline-offset: -2px; }
+}
+
+/* ---------- Botones: variantes que el prototipo solo define dentro de una página ---------- */
+.btn.sm { height: 36px; padding: 0 14px; font-size: 13px; }
+.btn.danger { background: var(--red); color: #fff; }
+.btn.ok { background: var(--green); color: #fff; }
+.btn.danger:not(.fu .btn):hover { background: var(--red-hover); color: #fff; }
+.btn.ok:not(.fu .btn):hover { background: #146140; color: #fff; }
+.btn:disabled, .btn[aria-disabled="true"] { opacity: 0.45; cursor: default; }
+.btn[aria-disabled="true"] { pointer-events: none; }
+/* En el prototipo "Volver a hoy" sin días adelantados se ve igual que los demás. */
+.fu.demo .btn:disabled { opacity: 1; cursor: pointer; }
+.btn-block { width: 100%; justify-content: center; }
+
+.ib { width: 34px; height: 34px; display: inline-grid; place-items: center; border: 1px solid var(--line); border-radius: 9px; background: var(--paper); color: var(--muted); cursor: pointer; text-decoration: none !important; }
+.ib:hover:not(:disabled) { color: var(--purple); border-color: var(--lilac); background: var(--lilac-soft); }
+.ib.warn:hover:not(:disabled) { color: var(--red); border-color: #ebb8b4; background: var(--red-soft); }
+.ib.ok:hover:not(:disabled) { color: var(--green); border-color: #b5dcc8; background: var(--green-soft); }
+.ib:disabled { opacity: 0.4; cursor: default; }
+.ib.sm { width: 32px; height: 32px; }
+.acts { display: inline-flex; gap: 6px; align-items: center; }
+
+/* ---------- Paneles y tablas ---------- */
+.panel.flush > .panel-head { padding: 20px 24px 14px; }
+.pager { display: inline-flex; align-items: center; gap: 10px; }
+.pager .btn { height: 36px; padding: 0 14px; font-size: 13px; }
+.pager b { font-weight: 600; color: var(--ink); }
+th.c, td.c { text-align: center; }
+tr.clickable { cursor: pointer; }
+tr.flash td { animation: cliflash 1.8s ease-out; }
+.pill.no-dot::before { display: none; }
+.seg.full { display: flex; width: 100%; }
+.seg.full button { flex: 1; }
+
+/* ---------- Campos: estados que el prototipo no define en todas las páginas ---------- */
+.textarea { width: 100%; min-height: 96px; padding: 12px 14px; border: 1.5px solid var(--line); border-radius: 10px; background-color: var(--paper); font: inherit; font-size: 14px; color: var(--ink); line-height: 1.5; resize: vertical; }
+.textarea::placeholder { color: var(--grey); }
+.textarea:hover { border-color: var(--lilac); }
+.textarea:focus { outline: none; border-color: var(--purple); box-shadow: var(--ring); }
+/* El prototipo no atenúa sus campos deshabilitados; esto es solo para los formularios anteriores. */
+:is(.modal, .doc-sheet, form.filters) .input[readonly]:not(.combo-in) { background-color: var(--head); color: var(--muted); }
+:is(.modal, .doc-sheet, form.filters) :is(.input, .select, .textarea):disabled { background-color: var(--canvas); color: var(--grey); cursor: not-allowed; }
+.input[aria-invalid="true"], .select[aria-invalid="true"], .textarea[aria-invalid="true"] { border-color: var(--red); }
+.input[aria-invalid="true"]:focus, .select[aria-invalid="true"]:focus, .textarea[aria-invalid="true"]:focus { box-shadow: 0 0 0 3px rgba(179, 38, 30, 0.16); }
+@media (max-width: 640px) { .textarea { font-size: 16px; } }
+.field-top { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.field-top > label, .label { font-size: 12px; font-weight: 600; color: var(--muted); }
+.field .hint { font-size: 12px; color: var(--muted); }
+.field .err { font-size: 12px; font-weight: 600; color: var(--red); }
+.req { margin-left: 2px; color: var(--red); }
+
+/* La lista del Combobox usa la API popover (para no quedar recortada dentro de diálogos y tablas). */
+.combo-list[popover] { position: fixed; inset: auto; z-index: 35; overscroll-behavior: contain; color: var(--ink); text-align: left; white-space: normal; font-weight: 400; }
+.combo-list[popover] .combo-opt { overflow-wrap: anywhere; }
+.combo-opt small { display: block; color: var(--muted); font-size: 12px; font-weight: 400; }
+
+/* ---------- Aviso breve: el prototipo es un div; aquí es un popover y hay que anular sus estilos de fábrica ---------- */
+.toast[popover] { inset: auto auto 28px 50%; height: fit-content; margin: 0; border: 0; overflow: visible; }
+
+/* ---------- Detalles de la barra y los diálogos que el prototipo no contempla ---------- */
+html:has(dialog.modal[open], dialog.nd[open], dialog.fu[open]) { overflow: hidden; }
+.nd-head.centrada { align-items: center; }
+.nd-scroll { overscroll-behavior: contain; }
+.nd-item:focus-visible { outline-offset: -2px; }
+.nd-tx { overflow-wrap: break-word; }
+.nd-alerta { margin: 0 0 6px; padding: 8px 12px; border-radius: 10px; background: var(--red-soft); color: var(--red); font-size: 12.5px; font-weight: 600; }
+.nd-alerta.pie { margin: 0 20px 10px; }
+.fu-ic.demo-ic { background: var(--lilac-soft); color: var(--purple); }
+.demo-row strong { color: var(--ink); font-weight: 600; }
+
+/* ---------- Inicio ---------- */
+/* El texto del centro cubre el svg del anillo: sin esto el mouse nunca llega a los tramos (error del prototipo). */
+#p-inicio .ring-c { pointer-events: none; }
+/* Señalar un tramo resalta también su fila (en el prototipo solo ocurre al señalar la fila). */
+#p-inicio .stages li.on { background: var(--canvas); }
+/* Reserva el alto del gráfico, que se dibuja al conocer el ancho en el navegador. */
+#p-inicio .ch { min-height: 260px; }
+
+/* ===== 3. Transitorio: pantallas aún no rehechas ===== */
+
+/* ---------- Botones con nombres anteriores (`btn`, `btn btn-primary`, ...) ---------- */
+.btn:where(:not(.pri, .sec, .danger, .ok, .btn-primary, .btn-danger, .btn-ghost)) { background: var(--paper); border-color: var(--line); color: var(--ink); }
+.btn:where(:not(.pri, .sec, .danger, .ok, .btn-primary, .btn-danger, .btn-ghost)):hover { border-color: var(--lilac); color: var(--purple); }
+.btn-primary { background: var(--purple); color: #fff; }
+.btn-primary:hover { background: var(--purple-hover); color: #fff; }
+.btn-danger { background: var(--red); color: #fff; }
+.btn-danger:hover { background: var(--red-hover); color: #fff; }
+.btn-ghost { background: transparent; color: var(--ink); padding: 0 10px; }
+.btn-ghost:hover { background: var(--lilac-soft); color: var(--purple); }
+.btn-sm { height: 36px; padding: 0 14px; font-size: 13px; }
+.modal-foot .btn, .form-actions .btn, .empty-actions .btn { justify-content: center; }
+
+.link-action { background: none; border: 0; padding: 4px 0; font: inherit; font-size: 13px; font-weight: 600; color: var(--purple); cursor: pointer; text-decoration: none; white-space: nowrap; }
+.link-action:hover { color: var(--purple-hover); text-decoration: underline; text-underline-offset: 3px; }
+.link-action.danger { color: var(--red); }
+.row-actions { display: flex; flex-wrap: wrap; gap: 2px 14px; justify-content: flex-end; }
+@media (max-width: 900px) { .row-actions { flex-wrap: nowrap; align-items: center; } }
+
+/* ---------- Encabezado de página ---------- */
+.page-title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+
+/* ---------- Formularios y filtros ---------- */
+.form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 16px; }
+.form-grid .full { grid-column: 1 / -1; }
+.form-grid .field, form.filters .field { grid-template-columns: minmax(0, 1fr); align-content: start; }
+@media (max-width: 560px) { .form-grid { grid-template-columns: minmax(0, 1fr); } }
+.form-actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; margin-top: 22px; }
+.form-error { margin-bottom: 16px; padding: 10px 14px; border: 1px solid #ebb8b4; border-radius: 10px; background: var(--red-soft); color: var(--red); font-size: 14px; font-weight: 600; }
+.check { display: flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 500; cursor: pointer; }
+.check input { width: 18px; height: 18px; accent-color: var(--purple); }
+
+/* Solo `form`: en el prototipo `.filters` también es el selector de estados del Inicio. */
+form.filters { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-end; padding: 20px 24px; background: var(--paper); border: 1px solid var(--line); border-radius: 16px; }
+form.filters .field { flex: 0 1 auto; min-width: 150px; }
+form.filters .grow { flex: 1 1 260px; }
+@media (max-width: 560px) {
+  form.filters { padding: 16px; }
+  form.filters .field, form.filters .grow { flex: 1 1 100%; min-width: 0 !important; }
+  form.filters .btn { flex: 1; justify-content: center; }
+}
+
+/* ---------- Avisos en página y estados vacíos ---------- */
+.empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 14px; }
+.notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 12px 18px; border: 1px solid #b5dcc8; border-radius: 12px; background: var(--green-soft); color: var(--ink); }
+.notice.warn { border-color: #f1d9a8; background: var(--amber-soft); }
+.notice.err { border-color: #ebb8b4; background: var(--red-soft); }
+form > .notice { margin-bottom: 16px; }
+
+/* ---------- Tablas sueltas (`.tbl`) ---------- */
+.wrap > .table-wrap, .modal-body .table-wrap { background: var(--paper); border: 1px solid var(--line); border-radius: 16px; }
+table.tbl { min-width: 0; font-size: 14px; font-variant-numeric: tabular-nums; }
+.tbl .r { white-space: nowrap; }
+.tbl .strong { font-weight: 600; }
+.tbl .sub { font-size: 12px; color: var(--muted); }
+.tbl .nowrap { white-space: nowrap; }
+.tbl tfoot td { border-top: 1px solid var(--line); border-bottom: 0; background: var(--head); }
+.tbl .thumb { display: block; width: 38px; height: 38px; object-fit: contain; border: 1px solid var(--line-soft); border-radius: 8px; background: #fff; }
+/* Paginación por URL: se une a la tabla que la precede. */
+.wrap > .table-wrap:has(+ .tfoot), .modal-body .table-wrap:has(+ .tfoot) { border-radius: 16px 16px 0 0; }
+.wrap > .tfoot, .modal-body .table-wrap + .tfoot { align-items: center; margin-top: -20px; border: 1px solid var(--line); border-top: 0; border-radius: 0 0 16px 16px; }
+
+/* ---------- Dos columnas (detalle y editor de cotización) ---------- */
+.two-col { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px; }
+@media (max-width: 900px) { .two-col { grid-template-columns: minmax(0, 1fr); } }
+
+/* ---------- Diálogos anteriores (`dialog.modal`) ---------- */
+dialog.modal { width: min(560px, calc(100vw - 32px)); max-width: none; max-height: calc(100dvh - 32px); margin: auto; padding: 0; overflow: hidden; border: 0; border-radius: 18px; background: var(--paper); color: var(--ink); box-shadow: var(--shadow-dialog); font-size: 15px; font-weight: 400; text-align: left; white-space: normal; }
+dialog.modal[open] { display: flex; flex-direction: column; animation: modal-in 0.16s ease-out; }
+dialog.modal::backdrop { background: rgba(42, 10, 54, 0.5); backdrop-filter: blur(2px); }
+@keyframes modal-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+dialog.modal.modal-sm { width: min(440px, calc(100vw - 32px)); }
+dialog.modal.modal-st { width: min(600px, calc(100vw - 32px)); }
+dialog.modal.modal-lg { width: min(720px, calc(100vw - 32px)); }
+dialog.modal.modal-xl { width: min(800px, calc(100vw - 32px)); }
+dialog.modal.modal-doc { width: min(940px, calc(100vw - 32px)); }
+.modal-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 18px 20px 12px 24px; }
+.modal-head > div:first-child { min-width: 0; }
+:where(.modal, .doc-sheet) :where(h2, h3) { margin: 0; font-family: var(--font-display); font-weight: 500; line-height: 1.3; }
+.modal-head h2 { font-size: 1.2rem; }
+.modal-sub { margin: 2px 0 0; color: var(--muted); font-size: 13px; }
+.modal-head-actions { display: flex; flex: none; align-items: center; gap: 8px; }
+.modal-body { min-height: 0; overflow: auto; padding: 8px 24px 24px; }
+.modal-foot { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; padding: 16px 24px 20px; border-top: 1px solid var(--line-soft); }
+.modal-foot > .start { margin-right: auto; }
+.modal-text { margin: 0; color: var(--muted); }
+.modal-body form > .field + .field { margin-top: 14px; }
+@media (max-width: 560px) {
+  dialog.modal, dialog.modal.modal-sm, dialog.modal.modal-st, dialog.modal.modal-lg, dialog.modal.modal-xl, dialog.modal.modal-doc { width: calc(100vw - 20px); max-height: calc(100dvh - 20px); }
+  .modal-head { padding: 16px 14px 10px 18px; }
+  .modal-body { padding: 6px 18px 20px; }
+  .modal-foot { padding: 14px 18px 18px; }
+  .modal-foot > .btn, .modal-foot > form { flex: 1 1 auto; }
+  .modal-foot > form > .btn { width: 100%; justify-content: center; }
+}
+
+/* ---------- Cotización (editor y detalle actuales) ---------- */
+.doc-sheet { padding: 22px 24px; background: var(--paper); border: 1px solid var(--line); border-radius: 16px; }
+.doc-sheet .doc-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 18px; padding-bottom: 18px; border-bottom: 3px solid var(--purple); }
+.doc-company p { margin: 0; font-size: 13px; color: var(--muted); line-height: 1.55; }
+.doc-company p:first-child { color: var(--ink); font-family: var(--font-display); font-weight: 600; font-size: 16px; }
+.doc-folio { margin-left: auto; text-align: right; }
+.doc-folio .l { font-size: 12px; font-weight: 600; color: var(--muted); }
+.doc-folio .v { color: var(--purple); font-family: var(--font-display); font-weight: 600; font-size: 36px; line-height: 1.05; font-variant-numeric: tabular-nums; }
+table.lines { width: 100%; min-width: 900px; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+.lines th { padding: 10px 6px; text-align: left; font-size: 12px; font-weight: 600; color: var(--muted); border-bottom: 1px solid var(--line); background: var(--head); white-space: nowrap; }
+.lines td { padding: 8px 6px; border-bottom: 1px solid var(--line-soft); vertical-align: top; }
+.lines th.num, .lines td.num { text-align: right; white-space: nowrap; }
+.lines .input { padding-left: 10px; padding-right: 10px; }
+.lines .combo .input { padding-right: 32px; }
+.stock-tag { margin-top: 4px; font-size: 12px; color: var(--muted); }
+.stock-tag.low { color: var(--amber); font-weight: 600; }
+.totals { width: min(360px, 100%); margin-left: auto; font-variant-numeric: tabular-nums; }
+.totals div { display: flex; justify-content: space-between; gap: 12px; padding: 8px 14px; border-bottom: 1px solid var(--line-soft); }
+.totals span:last-child { font-weight: 600; white-space: nowrap; }
+.totals div.grand { align-items: baseline; margin-top: 6px; padding: 12px 14px; border: 0; border-radius: 10px; background: var(--purple-deep); color: #fff; font-family: var(--font-display); font-size: 20px; }
+.tnum { font-variant-numeric: tabular-nums; }
+
+.kv { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 8px 14px; margin: 0; font-size: 14px; }
+.kv dt { color: var(--muted); font-size: 12px; font-weight: 600; padding-top: 2px; }
+.kv dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+@media (max-width: 420px) { .kv { grid-template-columns: 1fr; gap: 2px; } .kv dd { margin-bottom: 8px; } }
+
+.ficha { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 22px; align-items: start; }
+@media (max-width: 700px) { .ficha { grid-template-columns: minmax(0, 1fr); } }
+.ficha-img { width: 100%; height: 220px; object-fit: contain; border: 1px solid var(--line-soft); border-radius: 12px; background: #fff; }
+.ficha-sin-img { display: grid; place-items: center; height: 160px; border-radius: 12px; background: var(--canvas); color: var(--muted); font-size: 13px; }
+
+/* ---------- Bodega: semáforo de saldo ---------- */
+.semaforo { display: inline-flex; align-items: center; gap: 7px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.semaforo::before { content: ""; width: 8px; height: 8px; flex: none; border-radius: 50%; background: currentColor; }
+.semaforo-rojo { color: var(--red); }
+.semaforo-amarillo { color: var(--amber); }
+.semaforo-verde { color: var(--green); }
+.semaforo-leyenda { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0; font-size: 13px; color: var(--muted); }
+.semaforo-leyenda .semaforo { font-weight: 500; }
+
+/* ---------- Bodega · Movimientos: selector «Mostrar» del detalle ---------- */
+#p-mov .mov-mostrar { width: 220px; align-self: flex-end; }
+@media (max-width: 560px) { #p-mov .mov-mostrar { width: 100%; } }
+
+/* ---------- Recordatorio de seguimiento (ventana `.fu` del Inicio) ---------- */
+/* Error de una acción dentro de la tarjeta (la demo no guarda en un servidor y no lo contempla). */
+.fu-err { margin: 10px 0 0; color: var(--red); font-size: 12px; font-weight: 600; }
+/* Una acción que navega ("Editar cotización") es un enlace con el aspecto de los botones de la tarjeta. */
+a.fu-b, a.fu-b:hover { text-decoration: none; }
+a.fu-b { color: inherit; }
+a.fu-b:hover { color: var(--purple); }
+/* "Ver listado de documentos" es más largo que el "Ver listado" de la demo: en celular cada botón del pie va en su propia fila. */
+@media (max-width: 560px) { .fu-foot .btn { white-space: nowrap; } }
+
+/* ---------- Estados (catálogo único en src/lib/estados.ts) ---------- */
+/* Los colores de la pill del estado y del anillo salen del catálogo (en línea). Aquí solo el ajuste de espacio de los 7 estados del recorrido. */
+#p-inicio .stages li { padding-block: 7px; }
+/* Con 6 filtros ("Por despachar", "Por facturar"...) el selector puede no caber: pasa a varias líneas en vez de desbordar. */
+#p-inicio .filters { flex-wrap: wrap; max-width: 100%; }

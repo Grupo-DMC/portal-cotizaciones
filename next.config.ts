@@ -5,6 +5,11 @@ const nextConfig: NextConfig = {
   reactStrictMode: true,
   // La app es 100 % dinámica y autenticada: no usamos Cache Components.
   serverExternalPackages: ["mssql"],
+  // El PDF lee del disco los TTF y el logo con rutas armadas en tiempo de ejecución: se incluyen a mano en el
+  // despliegue (output file tracing, standalone o serverless). La clave es la ruta de la ruta, no del archivo.
+  outputFileTracingIncludes: {
+    "/api/documentos/*/pdf": ["./src/app/fonts/*.ttf", "./public/img/dmc-barra.png"],
+  },
   turbopack: {
     rules: {
       "*.css": {

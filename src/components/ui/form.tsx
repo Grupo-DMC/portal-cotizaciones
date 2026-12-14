@@ -1,13 +1,14 @@
 "use client";
 
-import { createContext, useActionState, useContext, useId, type ReactNode } from "react";
+import { createContext, useActionState, useContext, type ReactNode } from "react";
 import { useFormStatus } from "react-dom";
 import Link from "next/link";
 import type { ActionState } from "@/server/actions/helpers";
+import { Campo } from "./campo";
 
 const Errores = createContext<ActionState["fieldErrors"]>(undefined);
 
-export function SubmitButton({ children, className = "btn btn-primary" }: { children: ReactNode; className?: string }) {
+export function SubmitButton({ children, className = "btn pri" }: { children: ReactNode; className?: string }) {
   const { pending } = useFormStatus();
   return (
     <button type="submit" className={className} disabled={pending} aria-busy={pending}>
@@ -33,8 +34,9 @@ export function ActionForm({
   encType?: "multipart/form-data";
 }) {
   const [state, formAction] = useActionState(action, undefined);
+  // onReset: React reinicia el formulario tras la acción; así un error no borra lo escrito.
   return (
-    <form action={formAction} className={className} encType={encType} noValidate>
+    <form action={formAction} onReset={(e) => e.preventDefault()} className={className} encType={encType} noValidate>
       {state?.error && (
         <div role="alert" className="form-error">
           {state.error}
@@ -43,7 +45,7 @@ export function ActionForm({
       <Errores.Provider value={state?.fieldErrors}>{children}</Errores.Provider>
       <div className="form-actions">
         {cancelHref && (
-          <Link href={cancelHref} scroll={false} className="btn">
+          <Link href={cancelHref} scroll={false} className="btn sec">
             Cancelar
           </Link>
         )}
@@ -78,66 +80,49 @@ interface FieldProps {
   vacio?: string;
 }
 
+/** Campo no controlado para `ActionForm`: toma su error de la Server Action por `name`. */
 export function Field(p: FieldProps) {
-  const errores = useContext(Errores)?.[p.name];
-  const id = useId();
-  const errId = `${id}-err`;
-  const hintId = `${id}-hint`;
-  const describedBy = [errores?.length ? errId : null, p.hint ? hintId : null].filter(Boolean).join(" ") || undefined;
-  const comunes = {
-    id,
-    name: p.name,
-    "aria-invalid": errores?.length ? true : undefined,
-    "aria-describedby": describedBy,
-    required: p.required,
-  } as const;
+  const error = useContext(Errores)?.[p.name]?.[0];
   const valor = p.defaultValue ?? "";
 
   return (
-    <div className={`field ${p.className ?? ""}`}>
-      <label htmlFor={id}>
-        {p.label}
-        {p.required && <span aria-hidden="true"> *</span>}
-      </label>
-      {p.as === "select" ? (
-        <select {...comunes} className="select" defaultValue={String(valor)}>
-          {p.vacio !== undefined && <option value="">{p.vacio}</option>}
-          {p.options?.map((o) => (
-            <option key={o.value} value={o.value}>
-              {o.label}
-            </option>
-          ))}
-        </select>
-      ) : p.as === "textarea" ? (
-        <textarea {...comunes} className="textarea" defaultValue={String(valor)} maxLength={p.maxLength} rows={p.rows} placeholder={p.placeholder} />
-      ) : (
-        <input
-          {...comunes}
-          className="input"
-          type={p.type ?? "text"}
-          defaultValue={p.type === "file" ? undefined : String(valor)}
-          placeholder={p.placeholder}
-          readOnly={p.readOnly}
-          maxLength={p.maxLength}
-          min={p.min}
-          max={p.max}
-          step={p.step}
-          inputMode={p.inputMode}
-          autoComplete={p.autoComplete}
-          accept={p.accept}
-        />
-      )}
-      {p.hint && (
-        <span id={hintId} className="hint">
-          {p.hint}
-        </span>
-      )}
-      {errores?.length ? (
-        <span id={errId} className="err">
-          {errores[0]}
-        </span>
-      ) : null}
-    </div>
+    <Campo etiqueta={p.label} requerido={p.required} ayuda={p.hint} error={error} className={p.className}>
+      {(c) => {
+        const comunes = { ...c, name: p.name, required: p.required };
+        if (p.as === "select") {
+          return (
+            <select {...comunes} className="select" defaultValue={String(valor)}>
+              {p.vacio !== undefined && <option value="">{p.vacio}</option>}
+              {p.options?.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+          );
+        }
+        if (p.as === "textarea") {
+          return <textarea {...comunes} className="textarea" defaultValue={String(valor)} maxLength={p.maxLength} rows={p.rows} placeholder={p.placeholder} />;
+        }
+        return (
+          <input
+            {...comunes}
+            className="input"
+            type={p.type ?? "text"}
+            defaultValue={p.type === "file" ? undefined : String(valor)}
+            placeholder={p.placeholder}
+            readOnly={p.readOnly}
+            maxLength={p.maxLength}
+            min={p.min}
+            max={p.max}
+            step={p.step}
+            inputMode={p.inputMode}
+            autoComplete={p.autoComplete}
+            accept={p.accept}
+          />
+        );
+      }}
+    </Campo>
   );
 }
 

@@ -1,81 +1,125 @@
 # DMC · Sistema de cotizaciones
 
-Réplica modernizada del sistema `sys_cot_old` (ASP.NET WebForms) para Comercializadora DMC S.P.A.: cotizaciones, clientes y listas de precios, maestro de productos, bodegas e inventario, usuarios y roles.
+Sistema web de cotizaciones de DMC. Reemplaza a la aplicación anterior (ASP.NET WebForms).
 
-**Stack:** Next.js 16 (App Router, Turbopack, `proxy.ts`) · React 19 · Tailwind CSS 4 · TypeScript 5 · Zod 4 · pdf-lib · mssql (preparado, aún no conectado).
+**Stack:** Next.js 16 (App Router, Turbopack, `proxy.ts`) · React 19 · Tailwind CSS 4 · TypeScript 5 · Zod 4 · pdf-lib · mssql (SQL Server, sin ORM).
 
-> Por ahora **todos los datos son ficticios** (almacén en memoria, semilla determinista). Se reinician al reiniciar el servidor.
+## Módulos
+
+| Módulo | Qué hace |
+|---|---|
+| Inicio | Indicadores, documentos recientes y recordatorio de seguimiento |
+| Documentos | Listado; crear, editar, duplicar y eliminar cotizaciones; PDF; estados y seguimiento |
+| Clientes | Clientes y constructoras, sucursales, precios por lista y exportación a CSV |
+| Bodega | Inventario, movimientos por producto y maestro de productos (solo consulta) |
+| Notificaciones | Avisos de lo que hacen otros usuarios, con preferencias propias |
+
+No hay pantalla de usuarios ni de roles: con SQL Server se administran directamente en la base. «Mandar a despacho» y «Mandar a facturar» cambian el estado de la cotización, pero todavía no avisan a ningún otro sistema (`src/server/servicios/`).
+
+## Datos: demostración o SQL Server
+
+Lo decide `DATA_SOURCE`:
+
+- `mock`: datos de ejemplo en memoria, que se pierden al reiniciar el servidor. Es el valor por defecto en desarrollo.
+- `mssql`: base de datos SQL Server.
+
+En producción es obligatorio definirlo. No uses `mock` en un sitio publicado: las cuentas de demostración quedan habilitadas.
 
 ## Requisitos
 
 - Node.js 20.9 o superior y npm.
-- (Más adelante) SQL Server accesible, solo cuando se conecte la base real.
+- Solo para `mssql`: SQL Server 2019 o 2022 con la base ya preparada (ver [Base de datos](#base-de-datos)).
 
-## Puesta en marcha
+## Correr en demostración
 
 ```bash
 npm install
 npm run dev -- -p 3100      # http://localhost:3100
 ```
 
-En desarrollo no hace falta `.env`: se usan datos ficticios y una clave de sesión fija solo para desarrollo (en producción es obligatorio definir `SESSION_SECRET`).
+No hace falta `.env`: en desarrollo se usa además una clave de sesión fija.
 
-Producción: `npm run build && npm start` (requiere `SESSION_SECRET`, ver `.env.example`).
+Contraseña de todos los usuarios de demostración: `Demo1234!` (no sirve con SQL Server). También se puede ingresar con su RUT o correo de ejemplo, definidos en `src/server/data/repositorios/demo/semilla.ts`.
 
-Control de calidad: `npm run lint` · `npx tsc --noEmit` · `npm audit --omit=dev`.
-
-### Usuarios de demostración (solo con datos ficticios y fuera de producción)
-
-Contraseña de todos: `Demo1234!`
-
-| Correo | Rol |
+| Usuario | Rol |
 |---|---|
-| admin@dmc.cl | Administrador |
-| mrojas@dmc.cl, csoto@dmc.cl | Ejecutivo comercial |
-| imunoz@dmc.cl | Bodega |
-| varaya@dmc.cl | Gerencia |
-| rcampos@dmc.cl | Inactivo (no puede ingresar) |
+| aejemplo | Administrador |
+| bdemo | Ejecutivo comercial |
+| cprueba | Ejecutivo comercial |
+| dficticio | Bodega |
+| emodelo | Gerencia |
+
+## Correr contra SQL Server
+
+1. Tener preparada la base, la cuenta de la aplicación y las claves de los usuarios (ver [Base de datos](#base-de-datos)).
+2. Copiar `.env.example` a `.env.local`, completar `DATA_SOURCE=mssql` y las variables `DB_*`, y ejecutar `npm run dev`.
+
+## Variables de entorno
+
+La referencia de formatos y valores por defecto está en [`.env.example`](.env.example).
+
+| Variable | Para qué |
+|---|---|
+| `DATA_SOURCE` | Origen de los datos: `mock` o `mssql` |
+| `SESSION_SECRET` | Firma de la cookie de sesión. Obligatoria en producción (32 caracteres o más) |
+| `DB_SERVER`, `DB_PORT`, `DB_NAME` | Servidor, puerto y base |
+| `DB_USER`, `DB_PASSWORD` | Cuenta de la aplicación |
+| `DB_ENCRYPT`, `DB_TRUST_CERT` | Cifrado TLS y validación del certificado |
+| `DB_CA_CERT`, `DB_TLS_SERVERNAME` | Certificado propio (opcionales) |
+| `DB_POOL_MAX` | Conexiones por instancia (opcional) |
+| `SEGUIMIENTO_DIAS_MAXIMO` | Antigüedad máxima del recordatorio de seguimiento (opcional) |
+| `HERRAMIENTAS_DEMO` | `off` oculta las herramientas de demostración (opcional) |
+
+## Scripts
+
+| Comando | Qué hace |
+|---|---|
+| `npm run dev` | Servidor de desarrollo |
+| `npm run build` | Compilación de producción |
+| `npm start` | Sirve la compilación |
+| `npm run lint` | ESLint |
+
+Otros controles: `npx tsc --noEmit` y `npm audit --omit=dev`.
 
 ## Estructura
 
 ```
 src/
-  proxy.ts               CSP con nonce, redirección a /login (chequeo optimista de cookie)
-  app/                   Rutas (login, (app)/inicio, bodega, comercial, documentos, admin, api)
-  components/            UI y editor de cotización (cliente)
-  lib/                   Funciones puras: formato CLP, RUT, cálculo IVA, permisos, URLs
+  proxy.ts          CSP con nonce y redirección a /login (chequeo optimista de cookie)
+  app/              Rutas: login, (app)/inicio, documentos, comercial, bodega y api
+  components/       Interfaz y editor de cotizaciones
+  lib/              Funciones puras: formatos, RUT, cálculo, estados, permisos
   server/
-    auth/                scrypt, sesión firmada HMAC, DAL (requireUser / requirePermission), rate-limit
-    data/                types, seed, store, queries (lecturas), commands (escrituras + reglas de negocio)
-    actions/             Server Actions con validación Zod
-    db/mssql.ts          Pool SQL Server (perezoso)
-    pdf/cotizacion.ts    PDF de cotización con pdf-lib
+    actions/        Server Actions con validación Zod
+    auth/           scrypt, sesión firmada, autorización y límite de intentos
+    data/           queries (lecturas), commands (reglas de negocio) y repositorios/ (demo y mssql)
+    db/mssql.ts     Conexión a SQL Server
+    pdf/            PDF de cotización
+    servicios/      Puntos de conexión de despacho y facturación
+public/             Imágenes
 ```
 
-## Qué se corrigió respecto al sistema anterior
+## Base de datos
 
-- Editar un usuario ahora **actualiza** (antes `SP_ActualizarUsuario` hacía un INSERT).
-- Contraseñas con **scrypt** y sal propia (antes texto plano en login); nunca se muestran.
-- Totales, IVA y folio se **calculan en el servidor**; el folio es secuencial y atómico (antes `MAX+1` desde el cliente).
-- Actualizar un cliente solo sincroniza la **casa matriz**, no todas las sucursales.
-- Autorización **en cada página, acción y API** (antes solo ocultaba el menú).
-- Documentos facturados / despachados no se pueden editar; las salidas de bodega no pueden superar el saldo.
-- Una lista de precios nueva clona los precios de la lista base; los roles ahora son editables.
+La aplicación no crea ni modifica tablas. Los scripts de base de datos, la asignación de claves y las notas de diseño son material interno que no se publica en este repositorio.
 
-## Seguridad (resumen)
+## Publicación
 
-- Sesión: cookie `httpOnly`, `SameSite=Strict`, `Secure` en producción, 8 h; incluye huella de la contraseña (cambiarla cierra sesiones).
-- Login: límite de intentos (5 por cuenta / 30 por IP cada 15 min, **en memoria**: usar Redis o la BD si hay más de una instancia), hash señuelo para igualar tiempos, `next` sin redirección abierta.
-- CSP con nonce, `X-Frame-Options: DENY`, `nosniff`, HSTS, Permissions-Policy.
-- Toda entrada pasa por Zod; imágenes validadas por firma binaria (PNG/JPG/WebP, ≤ 1 MB); CSV protegido contra inyección de fórmulas.
-- Rol y estados permitidos se verifican en el servidor; nadie puede desactivarse ni cambiarse el rol a sí mismo, y el rol Administrador no se puede desactivar ni perder el acceso a usuarios y roles.
+La aplicación se publica en Vercel. La guía de publicación es material interno; las variables necesarias están en [`.env.example`](.env.example).
+
+## Seguridad
+
+- Sesión: cookie `httpOnly`, `SameSite=Strict`, `Secure` en producción; 8 h (7 días con "Mantener sesión"). Cambiar la contraseña cierra las sesiones.
+- Contraseñas con scrypt y sal propia.
+- Ingreso: hasta 5 intentos por cuenta y 30 por IP cada 15 minutos (se cuentan en la base con `mssql`, en memoria en la demostración).
+- Permisos verificados en el servidor en cada página, acción y ruta de API.
+- Totales, IVA y folio calculados en el servidor.
+- CSP con nonce, `X-Frame-Options: DENY`, `nosniff`, HSTS y `Permissions-Policy`.
+- Entradas validadas en el servidor; imágenes comprobadas por su firma binaria; CSV protegido contra inyección de fórmulas.
 
 ## Datos sensibles y Git
 
-- `.gitignore` excluye `.env*` (salvo `.env.example`), claves/certificados, respaldos y volcados de base de datos, exportaciones CSV/Excel, logs y archivos locales de herramientas.
-- Nunca subas credenciales de SQL Server ni `SESSION_SECRET`; en producción se inyectan como variables de entorno del servidor.
-- Si se sube un secreto por error, **rótalo** (borrar el commit no basta).
-
-## Migración a SQL Server
-
-Ver [`docs/MIGRACION_MSSQL.md`](docs/MIGRACION_MSSQL.md): mapa de cada función de `queries.ts` / `commands.ts` hacia los procedimientos almacenados existentes.
+- `.gitignore` excluye `.env*` (salvo `.env.example`), claves y certificados, respaldos de base de datos, exportaciones CSV/Excel, material interno, logs y archivos de compilación y herramientas.
+- No protege datos escritos dentro del código o la documentación: no uses datos reales de clientes en ejemplos ni capturas.
+- Nunca subas credenciales ni `SESSION_SECRET`.
+- Si se sube un secreto por error, **cámbialo** (borrar el commit no basta).

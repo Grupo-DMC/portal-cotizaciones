@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getSessionUser, puede } from "@/server/auth/dal";
-import { inventario, listarClientes, saldosGenerales } from "@/server/data/queries";
+import { clientesParaExportar, inventario } from "@/server/data/queries";
+import { hoy } from "@/server/reloj";
 
 export const runtime = "nodejs";
 
@@ -26,15 +27,14 @@ export async function GET(req: Request, ctx: { params: Promise<{ tipo: string }>
   let lineas: string[];
   if (tipo === "inventario" && puede(user, 101)) {
     const xs = await inventario(q, fam);
-    lineas = [fila(["Familia", "Código", "Descripción", "Estado", "Saldo total"]), ...xs.map((x) => fila([x.codigoFamilia, x.codigo, x.descripcion, x.estadoItem, x.total]))];
-  } else if (tipo === "saldos" && puede(user, 108)) {
-    const xs = await saldosGenerales(q);
-    lineas = [fila(["Código", "Descripción", "Entradas", "Salidas", "Saldo"]), ...xs.map((x) => fila([x.codigo, x.descripcion, x.entradas, x.salidas, x.total]))];
+    // Mismas columnas que el Excel del antiguo (Inventarios.aspx.cs).
+    lineas = [fila(["Familia", "Código", "Descripción", "Saldo"]), ...xs.map((x) => fila([x.codigoFamilia, x.codigo, x.descripcion, x.total]))];
   } else if (tipo === "clientes" && puede(user, 201)) {
-    const xs = await listarClientes(q);
+    // Mismas columnas y orden que la vista Datos_Excel_Cliente del sistema antiguo; al final se agregan lista y estado.
+    const xs = await clientesParaExportar(q);
     lineas = [
-      fila(["RUT", "Razón social", "Contacto", "Teléfono", "Email", "Dirección", "Comuna", "Región", "Lista de precios", "Activo"]),
-      ...xs.map((x) => fila([x.rut, x.razonSocial, x.contacto, x.telefono, x.email, x.direccion, x.comuna, x.region, x.lista, x.activo ? "Sí" : "No"])),
+      fila(["RUT Cliente", "Razón Social", "Encargado Local", "Teléfono Comercial", "Email", "Dirección", "Región", "Comuna", "Nombre Vendedor", "Lista de precios", "Activo"]),
+      ...xs.map((x) => fila([x.rut, x.razonSocial, x.encargado, x.telefono, x.email, x.direccion, x.region, x.comuna, x.ejecutivo, x.lista, x.activo ? "Sí" : "No"])),
     ];
   } else {
     return NextResponse.json({ error: "Exportación no disponible o sin permiso" }, { status: 403 });
@@ -43,7 +43,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ tipo: string }>
   return new NextResponse("﻿" + lineas.join("\r\n"), {
     headers: {
       "Content-Type": "text/csv; charset=utf-8",
-      "Content-Disposition": `attachment; filename="${tipo}-${new Date().toISOString().slice(0, 10)}.csv"`,
+      "Content-Disposition": `attachment; filename="${tipo}-${hoy()}.csv"`,
       "Cache-Control": "private, no-store",
       "X-Content-Type-Options": "nosniff",
     },

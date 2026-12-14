@@ -36,6 +36,8 @@ service-account*.json
 *.ldf
 *.ndf
 *.bak
+*.trn
+*.rpt
 *.bacpac
 *.dacpac
 *.sqlite
@@ -52,7 +54,6 @@ backup*/
 *.csv
 *.xls
 *.xlsx
-!docs/**/*.csv
 
 # PDFs generados y adjuntos locales (los PDF se generan en memoria)
 /public/uploads/
@@ -60,7 +61,6 @@ backup*/
 /*.pdf
 
 # ─── Dependencias ────────────────────────────────────────────────────
-/node_modules
 node_modules/
 /.pnp
 .pnp.*
@@ -93,7 +93,7 @@ yarn-error.log*
 .pnpm-debug.log*
 lerna-debug.log*
 report.*.json
-core.*
+core.[0-9]*
 *.heapsnapshot
 
 # ─── Despliegue ──────────────────────────────────────────────────────
@@ -114,9 +114,9 @@ $RECYCLE.BIN/
 *~
 .idea/
 *.iml
+# settings.json puede guardar conexiones de base de datos (extensión mssql).
 .vscode/*
 !.vscode/extensions.json
-!.vscode/settings.json
 *.code-workspace
 
 # ─── Herramientas de IA / sesiones locales ───────────────────────────
@@ -136,3 +136,19 @@ scripts/_tmp*
 *.tmp
 *.orig
 *.rej
+
+# SQL con hashes de claves (scripts/clave.mjs redirigido a un archivo)
+clave*.sql
+
+# Salida de las consultas SQL (datos de la empresa)
+sql/_resultados/
+sql/**/*.txt
+
+# ─── Solo en el equipo: no se necesita para desplegar ────────────────
+# El repositorio es público. Estos directorios tienen datos reales o detalles
+# internos del servidor y de la base; se conservan en disco (respáldalos aparte).
+/docs/
+/sql/
+/scripts/
+/_ELIMINADOS/
+/AGENTS.md

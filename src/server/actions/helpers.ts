@@ -1,6 +1,6 @@
 import "server-only";
 import { z } from "zod";
-import { ErrorNegocio } from "@/server/data/store";
+import { ErrorNegocio } from "@/server/data/errores";
 
 export interface ActionState {
   error?: string;
@@ -45,7 +45,20 @@ export const idOpc = z.preprocess(
   (v) => (v === "" || v == null ? null : v),
   z.coerce.number().int().positive().nullable(),
 );
-export const check = z.preprocess((v) => v === "on" || v === "true" || v === "1" || v === true, z.boolean());
 export const activoSN = z.preprocess((v) => v === "1" || v === "true" || v === "on", z.boolean());
-export const monto = z.coerce.number({ error: "Valor inválido" }).int("Debe ser un entero").min(0, "No puede ser negativo").max(2_000_000_000, "Valor demasiado alto");
 export const correo = z.string().trim().toLowerCase().max(120).pipe(z.email("Correo inválido"));
+
+/** Firma de los formatos admitidos: no basta con el tipo declarado en la data URL. */
+function esImagen(url: string) {
+  const m = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/]+={0,2})$/.exec(url);
+  if (!m) return false;
+  const b = Buffer.from(m[2].slice(0, 24), "base64");
+  if (m[1] === "jpeg") return b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff;
+  if (m[1] === "png") return b.subarray(1, 4).toString() === "PNG";
+  return b.subarray(0, 4).toString() === "RIFF" && b.subarray(8, 12).toString() === "WEBP";
+}
+/** Imagen como data URL ya reducida. Ausente = conservar; "" = quitar. */
+export const imagenOpc = z
+  .union([z.literal(""), z.string().max(700_000, "La imagen es demasiado grande").refine(esImagen, "Imagen no válida (JPG, PNG o WebP)")])
+  .transform((v) => v || null)
+  .optional();

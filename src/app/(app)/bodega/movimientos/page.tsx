@@ -1,96 +1,63 @@
 import type { Metadata } from "next";
-import { PageHead, Pager, Vacio } from "@/components/ui/server";
+import { MovimientosVista } from "@/components/bodega/movimientos-vista";
+import { EstadoVacio, PageHead } from "@/components/ui/server";
 import { requirePermission } from "@/server/auth/dal";
-import { listarBodegas, movimientosFiltrados, productosActivos, productoPorId } from "@/server/data/queries";
-import { entero, paginar, type SearchParams } from "@/lib/urls";
-import { formatFecha, formatNum } from "@/lib/format";
+import { inventario, listarBodegas, movimientosFiltrados, productoPorId, saldoTotal } from "@/server/data/queries";
+import { entero, type SearchParams } from "@/lib/urls";
 
 export const metadata: Metadata = { title: "Movimientos por producto" };
 
 export default async function Movimientos({ searchParams }: { searchParams: SearchParams }) {
   await requirePermission(103);
   const sp = await searchParams;
-  const productoId = entero(sp, "producto");
-  const bodegaId = entero(sp, "bodega");
-  const [filas, productos, bodegas, prod] = await Promise.all([
-    movimientosFiltrados(productoId, bodegaId),
-    productosActivos(),
+  const pedido = entero(sp, "producto");
+
+  // El producto es obligatorio: el pedido por la URL si existe, si no el primero de los que tienen saldo (como el prototipo).
+  const conSaldo = await inventario();
+  const elegido =
+    conSaldo.find((p) => p.id === pedido) ??
+    (pedido ? await productoPorId(pedido) : undefined) ??
+    conSaldo[0];
+
+  if (!elegido) {
+    return (
+      <div className="page" id="p-mov">
+        <PageHead
+          migas={[{ label: "Inicio", href: "/inicio" }, { label: "Bodega", href: "/bodega/inventario" }, { label: "Movimientos" }]}
+          title="Movimientos por producto"
+          sub="Qué entró y qué salió de bodega, hacia dónde y quién lo registró."
+        />
+        <section className="panel"><EstadoVacio titulo="Sin productos">No hay productos con control de stock.</EstadoVacio></section>
+      </div>
+    );
+  }
+
+  const [movimientos, bodegas, stock] = await Promise.all([
+    movimientosFiltrados({ productoId: elegido.id }),
     listarBodegas(),
-    productoId ? productoPorId(productoId) : null,
+    saldoTotal(elegido.id),
   ]);
-  const p = paginar(filas, entero(sp, "pagina"));
-  const entradas = filas.reduce((t, m) => t + m.entrada, 0);
-  const salidas = filas.reduce((t, m) => t + m.salida, 0);
+  // Un producto pedido por la URL que no figura entre los de saldo se agrega a la lista para poder mostrarlo.
+  const opciones = conSaldo.some((p) => p.id === elegido.id) ? conSaldo : [elegido, ...conSaldo];
 
   return (
-    <>
-      <PageHead
-        kicker="Bodega"
-        title="Movimientos por producto"
-        sub={prod ? `Kardex de ${prod.codigo} — ${prod.descripcion}` : "Kardex: cada entrada y salida de inventario, con su documento y responsable."}
+    <div className="page" id="p-mov">
+      <MovimientosVista
+        producto={{ id: elegido.id, codigo: elegido.codigo, descripcion: elegido.descripcion, stock }}
+        productos={opciones.map((p) => ({ value: p.id, label: `${p.codigo} · ${p.descripcion}` }))}
+        bodegas={bodegas.map((b) => ({ id: b.id, nombre: b.nombre }))}
+        movimientos={movimientos.map((m) => ({
+          id: m.id,
+          fecha: m.fecha.slice(0, 10),
+          bodegaId: m.bodegaId,
+          bodega: m.bodega,
+          documento: [m.tipoDocumento, m.numeroDocumento].filter(Boolean).join(" "),
+          entrada: m.entrada,
+          salida: m.salida,
+          observacion: m.observacion,
+          usuario: m.usuarioId ? m.usuario : "",
+        }))}
       />
-      <form method="get" className="filters">
-        <div className="field grow">
-          <label htmlFor="producto">Producto</label>
-          <select id="producto" name="producto" className="select" defaultValue={productoId ?? ""}>
-            <option value="">Todos los productos</option>
-            {productos.map((x) => (
-              <option key={x.id} value={x.id}>{x.codigo} · {x.descripcion}</option>
-            ))}
-          </select>
-        </div>
-        <div className="field">
-          <label htmlFor="bodega">Bodega</label>
-          <select id="bodega" name="bodega" className="select" defaultValue={bodegaId ?? ""}>
-            <option value="">Todas</option>
-            {bodegas.map((b) => (
-              <option key={b.id} value={b.id}>{b.nombre}</option>
-            ))}
-          </select>
-        </div>
-        <button type="submit" className="btn">Filtrar</button>
-      </form>
-
-      <div className="table-wrap">
-        {p.filas.length === 0 ? (
-          <Vacio>No hay movimientos para este filtro.</Vacio>
-        ) : (
-          <table className="tbl">
-            <thead>
-              <tr>
-                <th>Fecha</th>
-                <th>Producto</th>
-                <th>Bodega</th>
-                <th>Documento</th>
-                <th className="r">Entrada</th>
-                <th className="r">Salida</th>
-                <th>Observaciones</th>
-                <th>Usuario</th>
-              </tr>
-            </thead>
-            <tbody>
-              {p.filas.map((m) => (
-                <tr key={m.id}>
-                  <td className="nowrap">{formatFecha(m.fecha)}</td>
-                  <td className="strong">{m.codigo}</td>
-                  <td>{m.bodega}</td>
-                  <td>{m.tipoDocumento}{m.numeroDocumento ? ` N° ${m.numeroDocumento}` : ""}</td>
-                  <td className="r">{m.entrada ? formatNum(m.entrada) : <span className="muted">—</span>}</td>
-                  <td className="r">{m.salida ? formatNum(m.salida) : <span className="muted">—</span>}</td>
-                  <td>{m.observacion}</td>
-                  <td>{m.usuario}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </div>
-      <Pager base="/bodega/movimientos" params={{ producto: productoId, bodega: bodegaId }} actual={p.actual} paginas={p.paginas} total={p.total} tam={p.tam} />
-      {filas.length > 0 && (
-        <p style={{ marginTop: 10, fontSize: 13.5, color: "var(--color-ink-soft)" }}>
-          Totales del filtro: {formatNum(entradas)} entradas · {formatNum(salidas)} salidas · saldo {formatNum(entradas - salidas)}
-        </p>
-      )}
-    </>
+    </div>
   );
 }

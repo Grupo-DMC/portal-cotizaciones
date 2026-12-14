@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Código retirado, conservado solo como archivo.
+    "_ELIMINADOS/**",
   ]),
 ]);
 

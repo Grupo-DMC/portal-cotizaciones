@@ -1,10 +1,25 @@
 import { NextResponse } from "next/server";
 import { getSessionUser, puede } from "@/server/auth/dal";
-import { documentoPorId, ejecutivoDeDocumento } from "@/server/data/queries";
-import { getStore } from "@/server/data/store";
+import { nombreArchivoDocumento } from "@/lib/documento-imprimible";
+import { documentoImprimible } from "@/server/data/queries";
 import { generarPdfCotizacion } from "@/server/pdf/cotizacion";
 
 export const runtime = "nodejs";
+
+/**
+ * El PDF sale en trozos (respuesta en streaming): con varias imágenes de producto puede pesar más de
+ * 4,5 MB, el máximo de una respuesta completa en Vercel.
+ */
+function porPartes(bytes: Uint8Array) {
+  const TROZO = 64 * 1024;
+  let desde = 0;
+  return new ReadableStream<Uint8Array>({
+    pull(c) {
+      if (desde >= bytes.length) return c.close();
+      c.enqueue(bytes.slice(desde, (desde += TROZO)));
+    },
+  });
+}
 
 export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> }) {
   const user = await getSessionUser();
@@ -13,17 +28,14 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
 
   const { id } = await ctx.params;
   if (!/^\d{1,9}$/.test(id)) return NextResponse.json({ error: "Identificador inválido" }, { status: 400 });
-  const doc = await documentoPorId(Number(id));
+  const doc = await documentoImprimible(Number(id));
   if (!doc) return NextResponse.json({ error: "Documento no encontrado" }, { status: 404 });
 
-  const imagenes: Record<number, string | null> = {};
-  for (const p of getStore().productos) if (doc.lineas.some((l) => l.productoId === p.id)) imagenes[p.id] = p.imagen;
-
-  const bytes = await generarPdfCotizacion(doc, await ejecutivoDeDocumento(doc), imagenes);
-  return new NextResponse(Buffer.from(bytes), {
+  const bytes = await generarPdfCotizacion(doc);
+  return new NextResponse(porPartes(bytes), {
     headers: {
       "Content-Type": "application/pdf",
-      "Content-Disposition": `attachment; filename="COT-${doc.folio}.pdf"`,
+      "Content-Disposition": `attachment; filename="${nombreArchivoDocumento(doc.tipo, doc.folio)}.pdf"`,
       "Cache-Control": "private, no-store",
       "X-Content-Type-Options": "nosniff",
     },

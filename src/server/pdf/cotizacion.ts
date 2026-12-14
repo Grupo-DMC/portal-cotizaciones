@@ -1,254 +1,603 @@
 import "server-only";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFImage, type PDFPage } from "pdf-lib";
-import { formatCLP, formatFecha } from "@/lib/format";
-import { IVA_PCT } from "@/lib/calculo";
-import { nombreEstado, type Documento } from "@/server/data/types";
+import {
+  PDFDocument,
+  PDFOperator,
+  appendBezierCurve,
+  clip,
+  closePath,
+  endPath,
+  fill,
+  lineTo,
+  moveTo,
+  popGraphicsState,
+  pushGraphicsState,
+  setFillingRgbColor,
+  setLineCap,
+  setLineJoin,
+  setLineWidth,
+  setStrokingRgbColor,
+  stroke,
+  LineCapStyle,
+  LineJoinStyle,
+  type PDFImage,
+  type PDFPage,
+} from "pdf-lib";
+import { EMPRESA, GARANTIA, TEXTOS_DOCUMENTO } from "@/lib/empresa";
+import { nombreArchivoDocumento, textosDocumento, type DocumentoImprimible, type FilaFicha } from "@/lib/documento-imprimible";
+import { aRgb, Tipografia, type Linea, type Peso, type Tramo } from "./tipografia";
 
-const INK = rgb(0.125, 0.118, 0.114);
-const SOFT = rgb(0.36, 0.34, 0.33);
-const ACCENT = rgb(0.925, 0.188, 0.075);
-const LINE = rgb(0.82, 0.81, 0.8);
-const TINT = rgb(0.955, 0.949, 0.945);
-const WHITE = rgb(1, 1, 1);
+/**
+ * PDF de la cotización: la hoja `.pd` de la demo (docHTML + su CSS) dibujada con pdf-lib, igual al PDF de
+ * referencia: carta, márgenes de 12 mm, hoja con marco de 726 px y contenido de 644 px.
+ *
+ * Todo se calcula en px de CSS (1 px = 0,75 pt) con las mismas reglas de caja que el navegador: alturas de
+ * línea 1,45, columnas de tabla automáticas, rellenos y bordes de la demo. `generarPdfCotizacion` primero
+ * reparte el contenido en páginas (filas y bloques indivisibles, encabezado de tabla repetido) y después lo dibuja.
+ */
 
-const W = 612;
-const H = 792;
-const M = 40;
-const CW = W - M * 2;
+/* ------------------------------------------------------------------ Medidas y colores */
 
-const GARANTIA =
-  "El tiempo de garantía de cada producto es por 1 año desde la fecha de instalación y firma de guía de recepción.\n" +
-  "Si la instalación de los productos es realizada por nuestra empresa, no se aceptará la devolución de aquellos productos que presenten daños o desperfectos ocurridos después de la instalación. Una vez instalados con aprobación del cliente, no tendrán derecho a devolución. Si son instalados por el cliente o terceros, no se aceptará devolución por daños posteriores.\n" +
-  "Quedan exceptuados de garantía productos con evidencia de intervención de terceros, daños físicos, humedad, cortes eléctricos, entre otros. La evaluación se realizará por personal de Grupo DMC.";
+const PT = 0.75;
+const PAG_H = 1056;
+const PAG_H_PT = PAG_H * PT;
+/** Marco de la hoja: 12 mm de margen (45 px), 1 px de borde, 36 px arriba y 28 abajo de relleno. */
+const MARCO_X = 45;
+const MARCO_W = 726;
+const X0 = 86;
+const CW = 644;
+const TOP = 82;
+const BOTTOM = PAG_H - MARCO_X - 1 - 28; // 982
+const LH = 1.45;
 
-interface Ctx { pdf: PDFDocument; page: PDFPage; y: number; reg: PDFFont; bold: PDFFont }
+const C = {
+  tinta: "#1A1320",
+  suave: "#5E5566",
+  etiqueta: "#6B6272",
+  apagado: "#8E8696",
+  morado: "#6A1F7E",
+  oscuro: "#2A0A36",
+  lila: "#C39BD3",
+  linea: "#E4DCE9",
+  separador: "#EDE7F1",
+  marco: "#D9D2DF",
+  cabecera: "#F3EAF7",
+  miniatura: "#F6F3F8",
+  icono: "#B98AD0",
+  garantia: "#FBF8FC",
+  verde: "#1B7A4E",
+  blanco: "#FFFFFF",
+  /** Blancos con transparencia de la demo, ya mezclados con el morado oscuro de su fondo. */
+  fecha: "#D0C9D3", // .78
+};
 
-/** Reemplaza lo que la fuente estándar (WinAnsi) no puede codificar, para que nunca falle la generación. */
-function limpiar(s: string, font: PDFFont): string {
-  const ok = new Set(font.getCharacterSet());
-  let out = "";
-  for (const ch of s.normalize("NFC")) {
-    const cp = ch.codePointAt(0)!;
-    if (ch === "\n" || ch === "\t") out += " ";
-    else if (cp < 32) continue;
-    else out += ok.has(cp) ? ch : "?";
+/* ------------------------------------------------------------------ Lienzo */
+
+type Radios = [number, number, number, number];
+const redondo = (r: number): Radios => [r, r, r, r];
+const K = 0.5523;
+
+/** Dibuja en px con origen arriba a la izquierda sobre una página de pdf-lib. */
+class Lienzo {
+  readonly page: PDFPage;
+  readonly tipo: Tipografia;
+  constructor(page: PDFPage, tipo: Tipografia) {
+    this.page = page;
+    this.tipo = tipo;
   }
-  return out;
-}
 
-function envolver(texto: string, font: PDFFont, size: number, ancho: number): string[] {
-  const t = limpiar(texto, font);
-  const lineas: string[] = [];
-  let actual = "";
-  for (const palabra of t.split(/\s+/).filter(Boolean)) {
-    let p = palabra;
-    // Palabras más anchas que la columna se parten por caracteres.
-    while (font.widthOfTextAtSize(p, size) > ancho) {
-      let corte = p.length - 1;
-      while (corte > 1 && font.widthOfTextAtSize(p.slice(0, corte), size) > ancho) corte--;
-      if (actual) { lineas.push(actual); actual = ""; }
-      lineas.push(p.slice(0, corte));
-      p = p.slice(corte);
+  private X = (v: number) => v * PT;
+  private Y = (v: number) => PAG_H_PT - v * PT;
+
+  /** Rectángulo (con esquinas) como operadores de trazado. */
+  private ruta(x: number, y: number, w: number, h: number, [tl, tr, br, bl]: Radios): PDFOperator[] {
+    const { X, Y } = this;
+    const o: PDFOperator[] = [moveTo(X(x + tl), Y(y))];
+    o.push(lineTo(X(x + w - tr), Y(y)));
+    if (tr) o.push(appendBezierCurve(X(x + w - tr + tr * K), Y(y), X(x + w), Y(y + tr - tr * K), X(x + w), Y(y + tr)));
+    o.push(lineTo(X(x + w), Y(y + h - br)));
+    if (br) o.push(appendBezierCurve(X(x + w), Y(y + h - br + br * K), X(x + w - br + br * K), Y(y + h), X(x + w - br), Y(y + h)));
+    o.push(lineTo(X(x + bl), Y(y + h)));
+    if (bl) o.push(appendBezierCurve(X(x + bl - bl * K), Y(y + h), X(x), Y(y + h - bl + bl * K), X(x), Y(y + h - bl)));
+    o.push(lineTo(X(x), Y(y + tl)));
+    if (tl) o.push(appendBezierCurve(X(x), Y(y + tl - tl * K), X(x + tl - tl * K), Y(y), X(x + tl), Y(y)));
+    o.push(closePath());
+    return o;
+  }
+
+  /** Caja como en CSS: fondo en toda la caja y borde hacia adentro. Las aristas caen en píxeles enteros. */
+  caja(x: number, y: number, w: number, h: number, o: { fondo?: string; borde?: string; radio?: number | Radios; grosor?: number }) {
+    const x0 = Math.round(x);
+    const y0 = Math.round(y);
+    const ww = Math.round(x + w) - x0;
+    const hh = Math.round(y + h) - y0;
+    const r = typeof o.radio === "number" ? redondo(o.radio) : (o.radio ?? redondo(0));
+    const ops: PDFOperator[] = [];
+    if (o.fondo) {
+      const [cr, cg, cb] = aRgb(o.fondo);
+      ops.push(pushGraphicsState(), setFillingRgbColor(cr, cg, cb), ...this.ruta(x0, y0, ww, hh, r), fill(), popGraphicsState());
     }
-    const prueba = actual ? `${actual} ${p}` : p;
-    if (font.widthOfTextAtSize(prueba, size) <= ancho) actual = prueba;
-    else { lineas.push(actual); actual = p; }
+    if (o.borde) {
+      const g = o.grosor ?? 1;
+      const [cr, cg, cb] = aRgb(o.borde);
+      const ri = r.map((v) => Math.max(0, v - g / 2)) as Radios;
+      ops.push(
+        pushGraphicsState(),
+        setStrokingRgbColor(cr, cg, cb),
+        setLineWidth(g * PT),
+        ...this.ruta(x0 + g / 2, y0 + g / 2, ww - g, hh - g, ri),
+        stroke(),
+        popGraphicsState(),
+      );
+    }
+    this.page.pushOperators(...ops);
   }
-  if (actual) lineas.push(actual);
-  return lineas.length ? lineas : [""];
-}
 
-function texto(page: PDFPage, s: string, x: number, y: number, size: number, font: PDFFont, color = INK, alinear: "l" | "r" | "c" = "l", ancho = 0) {
-  const t = limpiar(s, font);
-  const w = font.widthOfTextAtSize(t, size);
-  const px = alinear === "r" ? x + ancho - w : alinear === "c" ? x + (ancho - w) / 2 : x;
-  page.drawText(t, { x: px, y, size, font, color });
-}
+  /** Línea horizontal de 1 px (como un borde). */
+  filete(x: number, y: number, w: number, color: string, grosor = 1) {
+    this.caja(x, y, w, grosor, { fondo: color });
+  }
 
-async function imagenProducto(pdf: PDFDocument, dataUrl: string | null): Promise<PDFImage | null> {
-  if (!dataUrl) return null;
-  const m = /^data:(image\/(?:png|jpeg));base64,(.+)$/.exec(dataUrl);
-  if (!m) return null; // WebP no está soportado por pdf-lib
-  try {
-    const bytes = Buffer.from(m[2], "base64");
-    return m[1] === "image/png" ? await pdf.embedPng(bytes) : await pdf.embedJpg(bytes);
-  } catch {
-    return null;
+  /** Una línea de texto. `alinear`: "d" = `x` es el borde derecho. */
+  linea(l: Linea, x: number, base: number, estilo: { size: number; ls?: number; color: string }, alinear: "i" | "d" = "i") {
+    this.tipo.texto(this.page, l, alinear === "d" ? x - l.ancho : x, base, estilo, PAG_H_PT);
+  }
+
+  /** Líneas apiladas con altura de línea `lh` desde `top`. */
+  bloque(ls: Linea[], x: number, top: number, lh: number, size: number, color: string, extra: { ls?: number; alinear?: "i" | "d" } = {}) {
+    ls.forEach((l, i) => {
+      const peso = l.tramos[0]?.peso ?? "f400";
+      this.linea(l, x, this.tipo.lineaBase(top + i * lh, lh, peso, size), { size, color, ls: extra.ls }, extra.alinear);
+    });
+  }
+
+  /** Cubo isométrico de la demo (viewBox 24, trazo 1,6, uniones redondas, remates planos), 18 px. */
+  caja3d(x: number, y: number, color: string) {
+    const u = 18 / 24;
+    const P = (a: number, b: number): [number, number] => [this.X(x + a * u), this.Y(y + b * u)];
+    const trazo = (pts: [number, number][], cerrar = false) => {
+      const o = [moveTo(...P(...pts[0]))];
+      for (const p of pts.slice(1)) o.push(lineTo(...P(...p)));
+      if (cerrar) o.push(closePath());
+      return o;
+    };
+    const [r, g, b] = aRgb(color);
+    this.page.pushOperators(
+      pushGraphicsState(),
+      setStrokingRgbColor(r, g, b),
+      setLineWidth(1.6 * u * PT),
+      setLineJoin(LineJoinStyle.Round),
+      setLineCap(LineCapStyle.Butt),
+      ...trazo([[21, 8], [12, 3], [3, 8], [3, 16], [12, 21], [21, 16]], true),
+      stroke(),
+      ...trazo([[3, 8], [12, 13], [21, 8]]),
+      stroke(),
+      ...trazo([[12, 13], [12, 21]]),
+      stroke(),
+      popGraphicsState(),
+    );
+  }
+
+  /** Foto del producto con `object-fit: cover` dentro de un recorte redondeado. */
+  foto(img: PDFImage, x: number, y: number, lado: number, radio: number) {
+    const s = Math.max(lado / img.width, lado / img.height);
+    const w = img.width * s;
+    const h = img.height * s;
+    this.page.pushOperators(pushGraphicsState(), ...this.ruta(x, y, lado, lado, redondo(radio)), clip(), endPath());
+    this.page.drawImage(img, { x: this.X(x + (lado - w) / 2), y: this.Y(y + (lado + h) / 2), width: w * PT, height: h * PT });
+    this.page.pushOperators(popGraphicsState());
+  }
+
+  logo(img: PDFImage, x: number, y: number, w: number, h: number) {
+    this.page.drawImage(img, { x: this.X(x), y: this.Y(y + h), width: w * PT, height: h * PT });
   }
 }
 
-export async function generarPdfCotizacion(doc: Documento, ejecutivo: string, imagenes: Record<number, string | null>): Promise<Uint8Array> {
+/* ------------------------------------------------------------------ Páginas */
+
+type Orden = (l: Lienzo) => void;
+interface Pag {
+  ordenes: Orden[];
+  /** Borde inferior del marco (px); null = hasta el margen de la página. */
+  cierre: number | null;
+}
+
+class Paginador {
+  paginas: Pag[] = [{ ordenes: [], cierre: null }];
+  y = TOP;
+  get actual() {
+    return this.paginas[this.paginas.length - 1];
+  }
+  nueva() {
+    this.paginas.push({ ordenes: [], cierre: null });
+    this.y = TOP;
+  }
+  /** Espacio entre bloques: no se deja arriba de una página. */
+  margen(px: number) {
+    if (this.y > TOP) this.y += px;
+  }
+  poner(o: Orden) {
+    this.actual.ordenes.push(o);
+  }
+}
+
+/** Sombra del marco: 0 2px 10px rgba(42,10,54,.08), como capas de color ya mezcladas con el blanco. */
+function erf(x: number) {
+  const t = 1 / (1 + 0.3275911 * Math.abs(x));
+  const y = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x);
+  return x >= 0 ? y : -y;
+}
+function dibujarMarco(l: Lienzo, bajo: number) {
+  const sombra = [42, 10, 54];
+  for (let d = 12; d >= -1; d--) {
+    const dist = d - 0.5;
+    const a = 0.0784 * 0.5 * (1 - erf(dist / 5 / Math.SQRT2));
+    const mezcla = sombra.map((c) => Math.round(255 * (1 - a) + c * a));
+    const hex = "#" + mezcla.map((v) => v.toString(16).padStart(2, "0")).join("");
+    l.caja(MARCO_X - d, MARCO_X + 2 - d, MARCO_W + 2 * d, bajo - MARCO_X + 2 * d, { fondo: hex, radio: Math.max(0, d) });
+  }
+  l.caja(MARCO_X, MARCO_X, MARCO_W, bajo - MARCO_X, { fondo: C.blanco, borde: C.marco });
+}
+
+/* ------------------------------------------------------------------ Contenido */
+
+const t = (texto: string, peso: Peso = "f400", tnum = false): Tramo => ({ texto, peso, tnum });
+
+function celdaFicha(f: FilaFicha): Tramo[] {
+  const tramos = [t(f.valor, f.fuerte ? "f700" : "f400")];
+  if (f.resto) tramos.push(t(f.resto));
+  return tramos;
+}
+
+/** Imágenes de producto que pdf-lib puede incrustar (JPEG y PNG); WebP u otra cosa → null (ícono de caja). */
+async function incrustarImagenes(pdf: PDFDocument, urls: (string | null)[]): Promise<Map<string, PDFImage | null>> {
+  const mapa = new Map<string, PDFImage | null>();
+  for (const url of urls) {
+    if (!url || mapa.has(url)) continue;
+    const m = /^data:image\/(jpeg|png);base64,([A-Za-z0-9+/]+={0,2})$/.exec(url);
+    let img: PDFImage | null = null;
+    if (m) {
+      try {
+        const bytes = Buffer.from(m[2], "base64");
+        img = m[1] === "png" ? await pdf.embedPng(bytes) : await pdf.embedJpg(bytes);
+      } catch {
+        img = null;
+      }
+    }
+    mapa.set(url, img);
+  }
+  return mapa;
+}
+
+/** Medidas de la tabla `.pd-items` (disposición automática de columnas del navegador). */
+function columnasTabla(T: Tipografia, cab: string[], filas: { numero: string; codigo: string; descripcion: string; cantidad: string; precio: string; descuento: string; total: string }[]) {
+  const PAD = 20;
+  const wCab = (i: number) => T.ancho(cab[i].toUpperCase(), "f700", 10, 0.7);
+  const max = (xs: number[]) => xs.reduce((a, b) => Math.max(a, b), 0);
+  const num = (peso: Peso, size = 12.5) => (s: string) => T.ancho(s, peso, size, 0, true);
+  // # (ancho 26 pedido), imagen (36 + relleno): fijas.
+  const c0 = Math.max(26, max([wCab(0), ...filas.map((f) => num("f400")(f.numero))]) + PAD);
+  const c1 = 36 + PAD;
+  const codigos = max([wCab(2), ...filas.map((f) => T.ancho(f.codigo, "f600", 12.5))]) + PAD;
+  const cod = Math.min(codigos, 110 + PAD);
+  const descMax = max([wCab(3), ...filas.map((f) => T.ancho(f.descripcion.replace(/\s+/g, " ").trim(), "f400", 12.5))]) + PAD;
+  const palabras = filas.flatMap((f) => f.descripcion.split(/\s+/).map((p) => T.ancho(p, "f400", 12.5)));
+  const descMin = Math.min(max([wCab(3), ...palabras]) + PAD, descMax);
+  const cant = max([wCab(4), ...filas.map((f) => num("f400")(f.cantidad))]) + PAD;
+  const precio = max([wCab(5), ...filas.map((f) => num("f400")(f.precio))]) + PAD;
+  const desc = max([wCab(6), ...filas.map((f) => num("f400")(f.descuento))]) + PAD;
+  const total = max([wCab(7), ...filas.map((f) => num("f600")(f.total))]) + PAD;
+  const auto = [cod, descMax, cant, precio, desc, total];
+  const libre = CW - c0 - c1;
+  let w: number[];
+  const sumaAuto = auto.reduce((a, b) => a + b, 0);
+  if (sumaAuto <= libre) {
+    const k = libre / sumaAuto; // el sobrante se reparte en proporción al ancho máximo
+    w = auto.map((v) => v * k);
+  } else {
+    const otros = sumaAuto - descMax;
+    const dd = Math.max(Math.min(descMax, libre - otros), Math.min(descMin, 90));
+    w = [cod, dd, cant, precio, desc, total];
+    const exceso = c0 + c1 + w.reduce((a, b) => a + b, 0) - CW;
+    if (exceso > 0) w = w.map((v, i) => (i === 1 ? v : v - (exceso * v) / (w.reduce((a, b) => a + b, 0) - w[1])));
+  }
+  return [c0, c1, ...w];
+}
+
+/** Genera el PDF de un documento. Una página carta por cada ~3 filas largas; el resto se reparte solo. */
+export async function generarPdfCotizacion(d: DocumentoImprimible): Promise<Uint8Array> {
   const pdf = await PDFDocument.create();
-  pdf.setTitle(`Cotización ${doc.folio}`);
-  pdf.setAuthor("Comercializadora DMC S.P.A.");
+  const T = await Tipografia.crear(pdf);
+  await T.precargar([
+    ["f400", false], ["f400", true], ["f600", false], ["f600", true], ["f700", false], ["o500", true], ["o500", false], ["o600", false],
+  ]);
+  const nombre = nombreArchivoDocumento(d.tipo, d.folio);
+  pdf.setTitle(nombre);
+  pdf.setAuthor(EMPRESA.nombre);
   pdf.setCreator("Sistema de cotizaciones DMC");
-  const reg = await pdf.embedFont(StandardFonts.Helvetica);
-  const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
-  const c: Ctx = { pdf, page: pdf.addPage([W, H]), y: H - M, reg, bold };
+  pdf.setProducer("pdf-lib");
+  pdf.setLanguage("es-CL");
 
-  /* ------------------------------------------------------------ Encabezado */
+  const x = textosDocumento(d);
   let logo: PDFImage | null = null;
   try {
-    logo = await pdf.embedPng(await readFile(path.join(process.cwd(), "public", "img", "dmc.png")));
-  } catch { /* sin logo: se omite */ }
-  if (logo) {
-    const lw = 100;
-    const lh = (logo.height / logo.width) * lw;
-    c.page.drawImage(logo, { x: M, y: c.y - lh + 6, width: lw, height: lh });
+    logo = await pdf.embedPng(await readFile(path.join(process.cwd(), "public", "img", "dmc-barra.png")));
+  } catch {
+    logo = null; // sin logo: se omite
   }
-  const cx = M + 118;
-  const cw = CW - 118 - 150;
-  texto(c.page, "COMERCIALIZADORA DMC S.P.A.", cx, c.y - 14, 12, bold, INK, "c", cw);
-  texto(c.page, "RUT: 76.269.438-7", cx, c.y - 30, 9, reg, SOFT, "c", cw);
-  texto(c.page, "Madrid 1269, Santiago", cx, c.y - 42, 9, reg, SOFT, "c", cw);
-  texto(c.page, "Tel: +56 2 2555 5739", cx, c.y - 54, 9, reg, SOFT, "c", cw);
+  const imagenes = await incrustarImagenes(pdf, x.lineas.map((l) => l.imagen));
 
-  const bx = W - M - 140;
-  c.page.drawRectangle({ x: bx, y: c.y - 62, width: 140, height: 62, borderColor: ACCENT, borderWidth: 1.5, color: rgb(1, 0.949, 0.937) });
-  texto(c.page, "COTIZACIÓN N°", bx, c.y - 22, 8.5, bold, SOFT, "c", 140);
-  texto(c.page, String(doc.folio), bx, c.y - 49, 24, bold, ACCENT, "c", 140);
-  c.y -= 78;
-  c.page.drawRectangle({ x: M, y: c.y, width: CW, height: 2, color: INK });
-  c.y -= 18;
+  const P = new Paginador();
+  const lhDe = (size: number) => size * LH;
 
-  /* ------------------------------------------------------- Cliente / detalles */
-  const alto = 88;
-  c.page.drawRectangle({ x: M, y: c.y - alto, width: CW, height: alto, borderColor: LINE, borderWidth: 1 });
-  const split = M + CW * 0.58;
-  c.page.drawLine({ start: { x: split, y: c.y }, end: { x: split, y: c.y - alto }, thickness: 1, color: LINE });
-  texto(c.page, "CLIENTE", M + 12, c.y - 16, 8.5, bold, ACCENT);
-  texto(c.page, "DETALLES", split + 14, c.y - 16, 8.5, bold, ACCENT);
-  const campo = (etq: string, val: string, x: number, y: number, ancho: number) => {
-    texto(c.page, `${etq}:`, x, y, 9.5, bold, INK);
-    const ex = x + bold.widthOfTextAtSize(`${etq}:`, 9.5) + 5;
-    const [l1] = envolver(val || "—", reg, 9.5, ancho - (ex - x));
-    texto(c.page, l1, ex, y, 9.5, reg, INK);
-  };
-  campo("Nombre", doc.razonSocial, M + 12, c.y - 33, split - M - 24);
-  campo("RUT", doc.rut, M + 12, c.y - 49, split - M - 24);
-  campo("Dirección", doc.direccion, M + 12, c.y - 65, split - M - 24);
-  campo("Fecha", formatFecha(doc.fecha), split + 14, c.y - 33, W - M - split - 28);
-  campo("Ejecutivo", ejecutivo, split + 14, c.y - 49, W - M - split - 28);
-  campo("Estado", nombreEstado(doc.estado), split + 14, c.y - 65, W - M - split - 28);
-  c.y -= alto + 8;
-  if (doc.proyecto) {
-    texto(c.page, "Proyecto:", M, c.y - 10, 9.5, bold, INK);
-    const lineasProy = envolver(doc.proyecto, reg, 9.5, CW - 52);
-    texto(c.page, lineasProy[0], M + 52, c.y - 10, 9.5, reg, INK);
-    c.y -= 16;
-  }
-  c.y -= 8;
-
-  /* ------------------------------------------------------------------ Tabla */
-  const imgs = new Map<number, PDFImage>();
-  for (const l of doc.lineas) {
-    const im = await imagenProducto(pdf, imagenes[l.productoId] ?? null);
-    if (im) imgs.set(l.productoId, im);
-  }
-  const conImagen = imgs.size > 0;
-  // Anchos relativos → puntos
-  const rel = conImagen ? [0.45, 0.9, 1.75, 2.7, 0.8, 1.6, 0.8, 1.7] : [0.45, 1.75, 3.0, 0.8, 1.6, 0.8, 1.7];
-  const sum = rel.reduce((a, b) => a + b, 0);
-  const cols = rel.map((r) => (r / sum) * CW);
-  const heads = conImagen ? ["#", "IMAGEN", "COD.", "DETALLE", "CANT.", "PRECIO NETO", "DESC. %", "TOTAL NETO"] : ["#", "COD.", "DETALLE", "CANT.", "PRECIO NETO", "DESC. %", "TOTAL NETO"];
-  const alin: ("l" | "r" | "c")[] = conImagen ? ["c", "c", "l", "l", "c", "r", "r", "r"] : ["c", "l", "l", "c", "r", "r", "r"];
-  const iDet = conImagen ? 3 : 2;
-
-  const cabecera = () => {
-    c.page.drawRectangle({ x: M, y: c.y - 24, width: CW, height: 24, color: INK });
-    let x = M;
-    heads.forEach((h, i) => {
-      texto(c.page, h, x + 4, c.y - 16, 8, bold, WHITE, alin[i] === "l" ? "l" : alin[i], cols[i] - 8);
-      x += cols[i];
+  /* ------------------------------------------------------------ Encabezado */
+  {
+    const y0 = P.y;
+    const lh115 = lhDe(11.5);
+    const hCo = lhDe(14) + 2 + 3 * lh115;
+    const titulo = T.envolver([t(x.titulo, "f700")], 10.5, 1e6, { ls: 1.68 })[0];
+    const folio = T.envolver([t(x.folio, "o500", true)], 28, 1e6, { ls: -0.28 })[0];
+    const fecha = T.envolver([t(x.fecha)], 11.5, 1e6)[0];
+    const wId = Math.max(200, Math.max(titulo.ancho, folio.ancho, fecha.ancho) + 40);
+    const hId = 28 + lhDe(10.5) + 28 * 1.15 + lh115;
+    const H = Math.max(hCo, hId);
+    const logoW = (46 * EMPRESA.logoAncho) / EMPRESA.logoAlto;
+    const xTexto = X0 + logoW + 18;
+    const yTexto = y0 + (H - hCo) / 2;
+    const nombreEmp = T.envolver([t(EMPRESA.nombre, "o600")], 14, 1e6, { ls: 0.28 })[0];
+    const lineasEmp = [`R.U.T. ${EMPRESA.rut}`, EMPRESA.direccion, TEXTOS_DOCUMENTO.contacto].map((s) => T.envolver([t(s)], 11.5, 1e6)[0]);
+    const xId = X0 + CW - wId;
+    const yId = y0 + (H - hId) / 2 + 14 + (hId - 28 - (lhDe(10.5) + 32.2 + lh115)) / 2;
+    P.poner((l) => {
+      if (logo) l.logo(logo, X0, Math.round(y0 + (H - 46) / 2), logoW, 46);
+      l.linea(nombreEmp, xTexto, T.lineaBase(yTexto, lhDe(14), "o600", 14), { size: 14, ls: 0.28, color: C.tinta });
+      l.bloque(lineasEmp, xTexto, yTexto + lhDe(14) + 2, lh115, 11.5, C.suave);
+      l.caja(xId, y0, wId, H, { fondo: C.oscuro, radio: 12 });
+      const dcha = xId + wId - 20;
+      l.linea(titulo, dcha, T.lineaBase(yId, lhDe(10.5), "f700", 10.5), { size: 10.5, ls: 1.68, color: C.lila }, "d");
+      l.linea(folio, dcha, T.lineaBase(yId + lhDe(10.5), 32.2, "o500", 28), { size: 28, ls: -0.28, color: C.blanco }, "d");
+      l.linea(fecha, dcha, T.lineaBase(yId + lhDe(10.5) + 32.2, lh115, "f400", 11.5), { size: 11.5, color: C.fecha }, "d");
+      l.caja(X0, y0 + H + 18, CW, 3, { fondo: C.morado });
     });
-    c.y -= 24;
-  };
-  const nuevaPagina = () => {
-    c.page = pdf.addPage([W, H]);
-    c.y = H - M;
-  };
+    P.y = y0 + H + 18 + 3;
+  }
 
-  cabecera();
-  doc.lineas.forEach((l, idx) => {
-    const lineasDet = envolver(l.descripcion, reg, 9, cols[iDet] - 10);
-    const im = imgs.get(l.productoId);
-    const alto = Math.max(26, lineasDet.length * 11.5 + 12, im ? 44 : 0);
-    if (c.y - alto < M + 40) {
-      nuevaPagina();
-      cabecera();
+  /* ---------------------------------------------------------------- Fichas */
+  {
+    P.y += 18;
+    const y0 = P.y;
+    const ancho = (CW - 14) / 2; // 315
+    const wValor = ancho - 2 - 32 - 94;
+    const lhDt = lhDe(11.5);
+    const lhDd = lhDe(12.5);
+    const armar = (filas: FilaFicha[]) =>
+      filas.map((f) => {
+        const lineas = T.envolver(celdaFicha(f), 12.5, wValor);
+        return { etiqueta: T.envolver([t(f.etiqueta)], 11.5, 1e6)[0], lineas, alto: Math.max(lhDt, lineas.length * lhDd) };
+      });
+    const fichas = [
+      { titulo: "Cliente", filas: armar(x.cliente), x: X0 },
+      { titulo: "Detalle", filas: armar(x.detalle), x: X0 + ancho + 14 },
+    ];
+    const altoFilas = (f: ReturnType<typeof armar>) => f.reduce((a, r) => a + r.alto, 0) + 5 * Math.max(0, f.length - 1);
+    const H = 2 + 28 + lhDe(10.5) + 8 + Math.max(...fichas.map((f) => altoFilas(f.filas)));
+    for (const f of fichas) {
+      const h3 = T.envolver([t(f.titulo.toUpperCase(), "o600")], 10.5, 1e6, { ls: 1.26 })[0];
+      P.poner((l) => {
+        l.caja(f.x, y0, ancho, H, { borde: C.linea, radio: 12 });
+        const xi = f.x + 1 + 16;
+        const top = y0 + 1 + 14;
+        l.linea(h3, xi, T.lineaBase(top, lhDe(10.5), "o600", 10.5), { size: 10.5, ls: 1.26, color: C.morado });
+        let yf = top + lhDe(10.5) + 8;
+        for (const r of f.filas) {
+          l.linea(r.etiqueta, xi, T.lineaBase(yf, lhDt, "f400", 11.5), { size: 11.5, color: C.etiqueta });
+          l.bloque(r.lineas, xi + 94, yf, lhDd, 12.5, C.tinta);
+          yf += r.alto + 5;
+        }
+      });
     }
-    if (idx % 2 === 1) c.page.drawRectangle({ x: M, y: c.y - alto, width: CW, height: alto, color: TINT });
-    c.page.drawLine({ start: { x: M, y: c.y - alto }, end: { x: M + CW, y: c.y - alto }, thickness: 0.5, color: LINE });
-    const valores = conImagen
-      ? [String(l.linea), "", l.codigo, "", String(l.cantidad), formatCLP(l.valorNeto), String(l.descuento), formatCLP(l.totalLinea)]
-      : [String(l.linea), l.codigo, "", String(l.cantidad), formatCLP(l.valorNeto), String(l.descuento), formatCLP(l.totalLinea)];
-    let x = M;
-    const yMedio = c.y - alto / 2 - 3;
-    valores.forEach((v, i) => {
-      if (i === iDet) {
-        const bloque = lineasDet.length * 11.5;
-        lineasDet.forEach((t, k) => texto(c.page, t, x + 5, c.y - (alto - bloque) / 2 - 9 - k * 11.5, 9, reg, INK));
-      } else if (v) {
-        const negrita = i === heads.length - 1 || (conImagen ? i === 2 : i === 1);
-        texto(c.page, v, x + 4, yMedio, 9, negrita ? bold : reg, INK, alin[i], cols[i] - 8);
+    P.y = y0 + H;
+  }
+
+  /* ----------------------------------------------------------------- Tabla */
+  {
+    P.y += 18;
+    const cab = ["#", "", "Código", "Descripción", "Cant.", "Precio neto", "Desc.", "Total neto"];
+    const cols = columnasTabla(T, cab, x.lineas);
+    const xs = cols.reduce<number[]>((acc, w, i) => [...acc, (acc[i] ?? X0) + w], [X0]); // bordes de columna
+    const lhTd = lhDe(12.5);
+    const altoCab = 16 + lhDe(10);
+    const cabezas = cab.map((s) => (s ? T.envolver([t(s.toUpperCase(), "f700")], 10, 1e6, { ls: 0.7 })[0] : null));
+    const derecha = [false, false, false, false, true, true, true, true];
+
+    const dibujarCabecera = (y: number) =>
+      P.poner((l) => {
+        l.caja(X0, y, CW, altoCab, { fondo: C.cabecera, radio: 8 });
+        cabezas.forEach((h, i) => {
+          if (!h) return;
+          const base = T.lineaBase(y + 8, lhDe(10), "f700", 10);
+          if (derecha[i]) l.linea(h, xs[i + 1] - 10, base, { size: 10, ls: 0.7, color: C.morado }, "d");
+          else l.linea(h, xs[i] + 10, base, { size: 10, ls: 0.7, color: C.morado });
+        });
+      });
+
+    const filas = x.lineas.map((f) => {
+      const desc = T.envolver([t(f.descripcion)], 12.5, cols[3] - 20);
+      const codigoLineas = T.envolver([t(f.codigo, "f600")], 12.5, cols[2] - 20);
+      const contenido = Math.max(36, desc.length * lhTd, codigoLineas.length * lhTd);
+      return {
+        f,
+        desc,
+        codigo: codigoLineas,
+        alto: 18 + contenido + 1,
+        contenido,
+        numero: T.envolver([t(f.numero)], 12.5, 1e6)[0],
+        cant: T.envolver([t(f.cantidad, "f400", true)], 12.5, 1e6)[0],
+        precio: T.envolver([t(f.precio, "f400", true)], 12.5, 1e6)[0],
+        dsc: T.envolver([t(f.descuento, "f400", true)], 12.5, 1e6)[0],
+        total: T.envolver([t(f.total, "f600", true)], 12.5, 1e6)[0],
+      };
+    });
+
+    const primera = filas[0]?.alto ?? 0;
+    if (P.y + altoCab + primera > BOTTOM) P.nueva();
+    dibujarCabecera(P.y);
+    P.y += altoCab;
+    for (const r of filas) {
+      if (P.y + r.alto > BOTTOM) {
+        P.nueva();
+        dibujarCabecera(P.y);
+        P.y += altoCab;
       }
-      x += cols[i];
-    });
-    if (im) {
-      const s = Math.min(36 / im.width, 36 / im.height);
-      c.page.drawImage(im, { x: M + cols[0] + (cols[1] - im.width * s) / 2, y: c.y - alto / 2 - (im.height * s) / 2, width: im.width * s, height: im.height * s });
+      const y0 = P.y;
+      const centro = (alto: number) => y0 + 9 + (r.contenido - alto) / 2;
+      const img = r.f.imagen ? (imagenes.get(r.f.imagen) ?? null) : null;
+      P.poner((l) => {
+        const una = (ln: Linea, i: number, color: string, alinear: "i" | "d") => {
+          const top = centro(lhTd);
+          const base = T.lineaBase(top, lhTd, ln.tramos[0]?.peso ?? "f400", 12.5);
+          if (alinear === "d") l.linea(ln, xs[i + 1] - 10, base, { size: 12.5, color }, "d");
+          else l.linea(ln, xs[i] + 10, base, { size: 12.5, color });
+        };
+        una(r.numero, 0, C.apagado, "i");
+        // Miniatura 36x36: caja con borde, foto o cubo.
+        const mx = xs[1] + 10;
+        const my = centro(36);
+        l.caja(mx, my, 36, 36, { fondo: C.miniatura, borde: C.linea, radio: 8 });
+        if (img) l.foto(img, mx + 1, my + 1, 34, 7);
+        else l.caja3d(mx + 9, my + 9, C.icono);
+        l.bloque(r.codigo, xs[2] + 10, centro(r.codigo.length * lhTd), lhTd, 12.5, C.tinta);
+        l.bloque(r.desc, xs[3] + 10, centro(r.desc.length * lhTd), lhTd, 12.5, C.tinta);
+        una(r.cant, 4, C.tinta, "d");
+        una(r.precio, 5, C.tinta, "d");
+        una(r.dsc, 6, C.tinta, "d");
+        una(r.total, 7, C.tinta, "d");
+        l.filete(X0, y0 + r.alto - 1, CW, C.separador);
+      });
+      P.y += r.alto;
     }
-    c.y -= alto;
-  });
-  c.y -= 18;
+  }
 
-  /* ------------------------------------------------- Observaciones y totales */
-  const obsLineas = envolver(doc.observaciones || "Sin observaciones.", reg, 9, CW * 0.58 - 22).slice(0, 14);
-  const altoObs = Math.max(84, obsLineas.length * 11.5 + 34);
-  if (c.y - altoObs < M + 20) nuevaPagina();
-  const obsW = CW * 0.58 - 14;
-  texto(c.page, "OBSERVACIONES", M, c.y - 8, 8.5, bold, ACCENT);
-  c.page.drawRectangle({ x: M, y: c.y - 14 - altoObs + 16, width: obsW, height: altoObs - 16, borderColor: LINE, borderWidth: 1 });
-  obsLineas.forEach((t, k) => texto(c.page, t, M + 8, c.y - 28 - k * 11.5, 9, reg, doc.observaciones ? INK : SOFT));
+  /* ---------------------------------------------- Observaciones y totales */
+  {
+    const lhObs = lhDe(12);
+    const sinObs = !x.observaciones;
+    const lineasObs = sinObs
+      ? T.envolver([t(TEXTOS_DOCUMENTO.sinObservaciones)], 12, 330)
+      : T.envolver([t(x.observaciones)], 12, 330, { preservar: true });
+    const anchoObs = CW - 270 - 18; // 356
+    const xSum = X0 + anchoObs + 18;
+    const altoTitulo = lhDe(10.5) + 8;
+    const h3 = T.envolver([t("OBSERVACIONES", "o600")], 10.5, 1e6, { ls: 1.26 })[0];
 
-  const tx = M + CW * 0.58 + 4;
-  const tw = CW - CW * 0.58 - 4;
-  const filaH = 26;
-  const totales: [string, string][] = [["Sub total", formatCLP(doc.neto)], [`IVA (${IVA_PCT}%)`, formatCLP(doc.iva)]];
-  c.page.drawRectangle({ x: tx, y: c.y - filaH * 3, width: tw, height: filaH * 3, borderColor: INK, borderWidth: 1 });
-  totales.forEach(([e, v], i) => {
-    const yy = c.y - filaH * (i + 1);
-    if (i === 0) c.page.drawRectangle({ x: tx + 0.5, y: yy + 0.5, width: tw - 1, height: filaH - 0.5, color: TINT });
-    texto(c.page, e, tx + 10, yy + 9, 9.5, reg, INK);
-    texto(c.page, v, tx, yy + 9, 9.5, bold, INK, "r", tw - 10);
-  });
-  c.page.drawRectangle({ x: tx, y: c.y - filaH * 3, width: tw, height: filaH, color: INK });
-  texto(c.page, "TOTAL", tx + 10, c.y - filaH * 3 + 9, 11, bold, WHITE);
-  texto(c.page, formatCLP(doc.total), tx, c.y - filaH * 3 + 9, 12, bold, WHITE, "r", tw - 10);
-  c.y -= Math.max(altoObs, filaH * 3) + 22;
+    // Totales: filas de 8 + línea + 8 + 1 de borde y la fila TOTAL de 53.
+    const lhFila = lhDe(12.5);
+    const filasSum = x.totales.map((f) => ({
+      etiqueta: T.envolver([t(f.etiqueta)], 12.5, 1e6)[0],
+      valor: T.envolver([t(f.valor, "f600", true)], 12.5, 1e6)[0],
+      rebaja: f.rebaja,
+    }));
+    const hFila = 8 + lhFila + 8 + 1;
+    const hSum = 1 + filasSum.length * hFila + 53 + 1;
+    const etqTotal = T.envolver([t("TOTAL", "f600")], 11, 1e6, { ls: 0.66 })[0];
+    const valTotal = T.envolver([t(x.total, "o500", true)], 20, 1e6)[0];
 
-  /* -------------------------------------------------------------- Garantía */
-  const par = GARANTIA.split("\n").map((p) => envolver(p, reg, 7, CW - 24));
-  const altoG = par.reduce((t, p) => t + p.length * 9.2 + 4, 0) + 30;
-  if (c.y - altoG < M + 16) nuevaPagina();
-  c.page.drawRectangle({ x: M, y: c.y - altoG, width: CW, height: altoG, borderColor: ACCENT, borderWidth: 0.75, color: rgb(1, 0.969, 0.961) });
-  texto(c.page, "GARANTÍA DE PRODUCTOS", M + 12, c.y - 16, 8.5, bold, ACCENT);
-  let gy = c.y - 29;
-  par.forEach((p) => {
-    p.forEach((t) => { texto(c.page, t, M + 12, gy, 7, reg, SOFT); gy -= 9.2; });
-    gy -= 4;
-  });
+    const dibujarSuma = (y0: number) =>
+      P.poner((l) => {
+        let yf = y0 + 1;
+        for (const f of filasSum) {
+          l.linea(f.etiqueta, xSum + 15, T.lineaBase(yf + 8, lhFila, "f400", 12.5), { size: 12.5, color: C.suave });
+          l.linea(f.valor, xSum + 270 - 15, T.lineaBase(yf + 8, lhFila, "f600", 12.5), { size: 12.5, color: f.rebaja ? C.verde : C.tinta }, "d");
+          l.filete(xSum + 1, yf + hFila - 1, 268, C.separador);
+          yf += hFila;
+        }
+        l.caja(xSum + 1, yf, 268, 53, { fondo: C.oscuro, radio: [0, 0, 11, 11] });
+        l.linea(etqTotal, xSum + 15, yf + 12 + 22, { size: 11, ls: 0.66, color: C.blanco });
+        l.linea(valTotal, xSum + 270 - 15, yf + 12 + 22, { size: 20, color: C.blanco }, "d");
+        l.caja(xSum, y0, 270, hSum, { borde: C.linea, radio: 12 });
+      });
 
-  /* ------------------------------------------------------ Pie de cada página */
-  const paginas = pdf.getPages();
-  paginas.forEach((p, i) => {
-    p.drawLine({ start: { x: M, y: 30 }, end: { x: W - M, y: 30 }, thickness: 0.5, color: LINE });
-    p.drawText("Comercializadora DMC S.P.A. · Cotización sujeta a disponibilidad de stock", { x: M, y: 18, size: 7.5, font: reg, color: SOFT });
-    const t = `Página ${i + 1} de ${paginas.length}`;
-    p.drawText(t, { x: W - M - reg.widthOfTextAtSize(t, 7.5), y: 18, size: 7.5, font: reg, color: SOFT });
-  });
+    const dibujarObs = (y0: number, lineas: Linea[], conTitulo: boolean, altoCaja: number) =>
+      P.poner((l) => {
+        if (conTitulo) l.linea(h3, X0, T.lineaBase(y0, lhDe(10.5), "o600", 10.5), { size: 10.5, ls: 1.26, color: C.morado });
+        const yc = y0 + (conTitulo ? altoTitulo : 0);
+        l.caja(X0, yc, anchoObs, altoCaja, { borde: C.linea, radio: 10 });
+        l.bloque(lineas, X0 + 13, yc + 11, lhObs, 12, sinObs ? C.apagado : C.tinta);
+      });
 
+    P.margen(18);
+    const altoCajaTotal = Math.max(88, 2 + 20 + lineasObs.length * lhObs);
+    const hBloque = Math.max(altoTitulo + altoCajaTotal, hSum);
+    if (hBloque <= BOTTOM - TOP) {
+      if (P.y + hBloque > BOTTOM) P.nueva();
+      dibujarObs(P.y, lineasObs, true, altoCajaTotal);
+      dibujarSuma(P.y);
+      P.y += hBloque;
+    } else {
+      // Observaciones más largas que una página: se parten por líneas (nunca se recortan).
+      const capacidad = (top: number) => Math.floor((BOTTOM - top - 22) / lhObs);
+      if (P.y + hSum > BOTTOM || capacidad(P.y + altoTitulo) < 3) P.nueva();
+      let resto = lineasObs;
+      let primera = true;
+      while (resto.length) {
+        const top = P.y;
+        const cajaTop = top + (primera ? altoTitulo : 0);
+        const n = Math.min(resto.length, capacidad(cajaTop));
+        const trozo = resto.slice(0, n);
+        resto = resto.slice(n);
+        const alto = 22 + n * lhObs;
+        dibujarObs(top, trozo, primera, alto);
+        if (primera) dibujarSuma(top);
+        P.y = Math.max(cajaTop + alto, primera ? top + hSum : 0);
+        primera = false;
+        if (resto.length) P.nueva();
+      }
+    }
+  }
+
+  /* -------------------------------------------------------- Garantía y pie */
+  {
+    const lhP = 10.5 * 1.5;
+    const parrafos = GARANTIA.map((p) => T.envolver([t(p)], 10.5, CW - 2 - 32));
+    const hTerms = 2 + 24 + lhDe(10.5) + 8 + parrafos.reduce((a, p) => a + p.length * lhP, 0) + 4 * (parrafos.length - 1);
+    const h3 = T.envolver([t(TEXTOS_DOCUMENTO.tituloGarantia.toUpperCase(), "o600")], 10.5, 1e6, { ls: 1.26 })[0];
+    const izq = T.envolver([t(TEXTOS_DOCUMENTO.pieMoneda)], 10.5, 1e6)[0];
+    const der = T.envolver([t(TEXTOS_DOCUMENTO.pieEmpresa)], 10.5, 1e6)[0];
+    const juntas = izq.ancho + 12 + der.ancho <= CW;
+    const hPie = 1 + 10 + lhDe(10.5) * (juntas ? 1 : 2);
+
+    P.margen(18);
+    if (P.y + hTerms + 14 + hPie > BOTTOM) P.nueva();
+    const yT = P.y;
+    P.poner((l) => {
+      l.caja(X0, yT, CW, hTerms, { fondo: C.garantia, borde: C.linea, radio: 12 });
+      l.linea(h3, X0 + 17, T.lineaBase(yT + 13, lhDe(10.5), "o600", 10.5), { size: 10.5, ls: 1.26, color: C.morado });
+      let yp = yT + 13 + lhDe(10.5) + 8;
+      for (const p of parrafos) {
+        l.bloque(p, X0 + 17, yp, lhP, 10.5, C.suave);
+        yp += p.length * lhP + 4;
+      }
+    });
+    const yP = yT + hTerms + 14;
+    P.poner((l) => {
+      l.filete(X0, yP, CW, C.linea);
+      const top = yP + 1 + 10;
+      const base = (n: number) => T.lineaBase(top + n * lhDe(10.5), lhDe(10.5), "f400", 10.5);
+      l.linea(izq, X0, base(0), { size: 10.5, color: C.apagado });
+      if (juntas) l.linea(der, X0 + CW, base(0), { size: 10.5, color: C.apagado }, "d");
+      else l.linea(der, X0, base(1), { size: 10.5, color: C.apagado });
+    });
+    P.y = yP + hPie;
+    P.actual.cierre = P.y + 28 + 1;
+  }
+
+  /* ---------------------------------------------------------------- Dibujo */
+  for (const pag of P.paginas) {
+    const page = pdf.addPage([612, 792]);
+    const l = new Lienzo(page, T);
+    dibujarMarco(l, pag.cierre ?? PAG_H - MARCO_X);
+    for (const o of pag.ordenes) o(l);
+  }
   return pdf.save();
 }
